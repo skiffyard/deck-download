@@ -1,0 +1,23 @@
+# tools/shared.lock - written by the template's tools/sync-deck.sh. Do not
+# edit: tools/check-shared.sh fails CI when a file below differs from it.
+# source: template (no git), synced 2026-12-13
+5af0423a76302339ba06172dd25742e1538b1f6abc77a0a692bc7ceaefeafc1d  .github/workflows/test.yml
+66633ff43b9729cf48013c484b63dae407c299946e6ce8d1fe046d126dfd1463  .github/workflows/release.yml
+2f9b8c2e81f82c38f18d2b3c12634d7ae47b183dbf0292c6c1aa157816e6394e  .github/workflows/docs.yml
+b42310c5bccca63fa0bfc3562261b64993f833d3641dfd8125fc3fa349533331  .github/actions/setup-jennifer/action.yml
+3820b510aca479f53fe0016280b65471710b9ebeaa5c7ebf47d056281d6c05dc  .github/actions/install-jennifer/action.yml
+76f4c2f40c245d575276402e2f9878e7a6f0e7bef8bd93de1e590601b437c4ef  tools/deck-lib.sh
+9248104074b32e823d38c5dd2223cea4932d311e4fbb93152ce79e23a16a6ecd  tools/shared-files
+22537456f874d287fa7bb212a8fb8fd782c1e27a7e3c3a99853054cc6d9f34be  tools/check-shared.sh
+0f2c1c23333ecd8a705d31b45be46dba588b78961026b179851f9bf851d474a6  tools/check-all.sh
+655d2ff1ad7d794b41c3ad6a5990d382bf48e4a1fd41169723696ff75461dc22  tools/check-headers.sh
+24d1ffafede332210718d6f6fe5870539c28163f95a37296b365adf741a290cf  tools/check-overlays.sh
+683de1c4898ba26287c9085bf21c256bdb2acdf0e5508032231f5d0e3ece257d  tools/check-src.sh
+356221c388f2125ef68b84a8d453988049cdf186d8d6836683a181cad432cbb7  tools/check-coverage.sh
+a0c0cb6b883210be24f1eed3411b68bab86e00f953048fc10dfd236d1ce085f1  tools/check-docs.sh
+090ff0fb9b2f43889ba211f29b0df0fa29bce3f76342707020c630529434bc75  tools/check-identity.sh
+9a62551b9c8b76af66de93bcc004f977f19b49d87fce2b5ee1b0d06ef70f9d27  tools/check-examples-shared.sh
+509d9a184c341d4abf9e4bf0a97d1223199f75174e8c3ae9585ab6564810c70c  tools/check-tiny.sh
+84aa3a2f94090761ce94080b99a396d7fb24c76f3faceba2bac77ffb1662d9fe  tools/vendor-deps.sh
+5c236a3181973514d90488642fbd8c337df30a0d65008d11119769d5119381bf  tools/pack.sh
+3ed32feef1b9820185244b002b4054ba20615c7d162c0955dff4c8aa3d430006  AGENTS.md

@@ -1,0 +1,33 @@
+# Grimoire book configuration for the @skiffyard/download documentation.
+
+[book]
+title = "@skiffyard/download"
+description = "HTTP(S) downloads: resume by Range, retries, mirrors, sha256 and Ed25519 checks"
+language = "en"
+src = "docs"
+
+[build]
+out = "site"
+clean = true
+jobs = 0
+
+[html]
+theme = "nordic"
+mode = "auto"
+navPosition = "left"
+tocPosition = "right"
+tocDepth = 3
+sectionNumbers = true
+titleUrl = "https://skiffyard.github.io/deck-download/"
+repoUrl = "https://github.com/skiffyard/deck-download"
+repoLabel = "Source"
+editUrl = "https://github.com/skiffyard/deck-download/edit/main/docs/{path}"
+
+[highlight]
+enabled = true
+
+[search]
+enabled = true
+
+[pdf]
+enabled = false

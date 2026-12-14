@@ -1,0 +1,17 @@
+[package]
+name = "@skiffyard/download"
+version = "0.1.0"
+description = "HTTP(S) downloads: resume by Range, retries, mirrors, sha256 and Ed25519 checks"
+license = "LGPL-3.0-only"
+authors = ["mplx <mplx@jennifer-lang.dev>"]
+# net: the HTTP(S) requests of every download (the bundled http module)
+capabilities = ["net"]
+keywords = ["download", "http", "resume", "range", "checksum", "sha256", "minisign", "signify"]
+
+[package.urls]
+deck = "https://raw.githubusercontent.com/skiffyard/deck-download/main/deck.toml"
+homepage = "https://github.com/skiffyard/deck-download"
+manual = "https://skiffyard.github.io/deck-download/"
+
+[engines]
+jennifer = ">=0.29.0"

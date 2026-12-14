@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+# SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
+#
+# Build the book from docs/ with Jennifer's Grimoire and publish it to GitHub
+# Pages, through Grimoire's shared workflow:
+# https://grimoire.jennifer-lang.dev/github-pages.html
+#
+# The site root is the book as it stood at the highest release tag (plain
+# MAJOR.MINOR.PATCH, the tags release.yml builds), so a reader of the latest
+# release reads that release's documentation. Until the first release, main is
+# published at the root. Unreleased documentation is not published (no `/dev/`;
+# `dev` defaults to false). A pull request builds the book, so a broken outline
+# fails before it is merged, but never publishes.
+#
+# `uses` and `image` are pinned to the same Grimoire release; move both
+# together.
+#
+# A release does not trigger this workflow by its tag: release.yml dispatches
+# it on the default branch once the release exists, and that build publishes
+# the highest tag. See the `docs` job in release.yml for why.
+#
+# One-time manual step: Settings -> Pages -> Source -> GitHub Actions.
+
+name: docs
+
+on:
+  push:
+    # Before the first release every merge refreshes the root; afterwards a
+    # push to main only republishes the same release.
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    # A called workflow can narrow what it is given but never widen it, so the
+    # Pages deployment permissions are granted here. GitHub Pages only: on the
+    # project's Forgejo, which also runs these workflows, the job is skipped.
+    if: github.server_url == 'https://github.com'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: jennifer-language/grimoire/.github/workflows/docs-pages.yml@0.8.0
+    with:
+      image: ghcr.io/jennifer-language/grimoire:0.8.0
