@@ -26,14 +26,14 @@ import "../src/download.j" as download;
 /**
  * Serve one file for `n` requests.
  *
- * @param srv {httpd.Server} the server
- * @param file {string} the file
+ * @param srvArg {httpd.Server} the server
+ * @param fileArg {string} the file
  * @param n {int} the requests
  */
-func serve(srv as httpd.Server, file as string, n as int) {
+func serve(srvArg as httpd.Server, fileArg as string, n as int) {
     for (def i in 0..$n) {
-        def req as httpd.Request init httpd.accept($srv);
-        httpd.serveFile($req, $file);
+        def req as httpd.Request init httpd.accept($srvArg);
+        httpd.serveFile($req, $fileArg);
     }
 }
 
