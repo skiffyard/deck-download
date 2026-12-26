@@ -28,16 +28,17 @@ This vendors the deck to `vendor/<scope>/download/`. Without `jvc`, unpack the
 use io;
 import "@skiffyard/download/" as download;
 
-def o as download.Options init download.defaultOptions();
-$o.checksumUrl = "https://example.com/releases/1.2.0/SHA256SUMS";
-def r as download.Result init download.downloadWith(
+def o as download.Options init download.Options{
+    checksumUrl: "https://example.com/releases/1.2.0/SHA256SUMS"
+};
+def r as download.Result init download.download(
     "https://example.com/releases/1.2.0/app.tar.gz", "app.tar.gz", $o);
 io.printf("%d bytes, sha256 %s\n", $r.bytes, $r.sha256);
 ```
 
 ## Requirements
 
-Jennifer 0.29.0 or newer, the default `jennifer` binary (not
+Jennifer 0.31.0 or newer, the default `jennifer` binary (not
 `jennifer-tiny`), and the `net` capability.
 
 ## Development

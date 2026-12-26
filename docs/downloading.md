@@ -1,22 +1,18 @@
-<!-- SPDX-License-Identifier: LGPL-3.0-only -->
-<!-- SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev> -->
-
 # Downloading
 
-`download.download(url, path)` fetches `url` into `path` with
-`download.defaultOptions()`. `download.downloadWith(url, path, options)`
-takes the options:
+`download.download(url, path)` fetches `url` into `path` with the default
+options; a third argument sets others:
 
 ```jennifer
 use io;
 use math;
 import "@skiffyard/download/" as download;
 
-def o as download.Options init download.defaultOptions();
+def o as download.Options init download.Options{};
 $o.maxBytes = math.MAX_INT;        # an ISO image: no size cap
 $o.timeoutMs = 60000;              # a minute without a byte is a stall
 $o.headers = {"Authorization": "Bearer " + $token};
-def r as download.Result init download.downloadWith($url, "disk.iso", $o);
+def r as download.Result init download.download($url, "disk.iso", $o);
 io.printf("%s from %s\n", $r.path, $r.url);
 ```
 
@@ -29,18 +25,18 @@ continued.
 
 ## Options
 
-The zero `Options` (`def o as download.Options;`) works: 1 GiB cap, 30 s
-idle timeout, no redirects, no retries, no checks. `defaultOptions()` turns
-on 5 redirects and 3 retries with a 500 ms first backoff.
+`download.Options{}` is a 1 GiB cap, a 30 s idle timeout, up to 5 redirects,
+3 retries with a 500 ms first backoff, and no checks. A literal names only
+the fields it changes: `download.Options{maxRetries: 0}`.
 
-| Field | Zero value | Notes |
+| Field | Default | Notes |
 |---|---|---|
-| `maxBytes` | 1 GiB | `math.MAX_INT` lifts it; checked against `Content-Length` before the body, and as it arrives |
-| `timeoutMs` | 30 s | connect deadline and idle timeout per read (the `http` module's) |
-| `maxRedirects` | 0 | 3xx hops per request |
-| `maxRetries` | 0 | retries per URL |
-| `backoffMs` | 250 | first pause, doubled per retry, at most 30 s |
-| `headers` | none | sent with every request; `Range` and `If-Range` are the deck's |
+| `maxBytes` | 0 (1 GiB) | `math.MAX_INT` lifts it; checked against `Content-Length` before the body, and as it arrives |
+| `timeoutMs` | 0 (30 s) | connect deadline and idle timeout per read (the `http` module's) |
+| `maxRedirects` | 5 | 3xx hops per request; 0 for none |
+| `maxRetries` | 3 | retries per URL; 0 for none |
+| `backoffMs` | 500 | first pause, doubled per retry, at most 30 s; 0 is 250 |
+| `headers` | none | sent only to the origin (scheme, host, port) of `url`; `Range` and `If-Range` are the deck's |
 | `tlsOptions` | system roots | a `net.TLSOptions`, e.g. `caCert` for a private CA |
 
 A negative number, a URL that is not `http://` or `https://` or is
@@ -55,9 +51,10 @@ to `maxRedirects` per request: `301`, `302`, `303`, `307` and `308` with a
 `Location`, resolved against the URL that answered. A hop from `https` to
 `http` is refused, as is one to any other scheme. A hop to another origin
 (scheme, host, port) drops the caller's `headers`, so a token meant for one
-host does not reach the next; `Range` and `If-Range` go along. A release
-host that redirects to a storage host therefore gets the token on the first
-request only.
+host does not reach the next; `Range` and `If-Range` go along. Mirrors, the
+checksum file and the signature get them only when at the origin of `url`. A
+release host that redirects to a storage host therefore gets the token on the
+first request only.
 
 ## Retries
 
@@ -87,16 +84,15 @@ thrown. The part file carries over: a mirror that has the same validator
 ```jennifer
 import "@skiffyard/download/" as download;
 
-def o as download.Options init download.defaultOptions();
+def o as download.Options init download.Options{};
 $o.mirrors = ["https://mirror-a.example.org/app.tar.gz", "https://mirror-b.example.net/app.tar.gz"];
 $o.sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
-download.downloadWith("https://example.com/app.tar.gz", "app.tar.gz", $o);
+download.download("https://example.com/app.tar.gz", "app.tar.gz", $o);
 ```
 
 ## Progress
 
-Jennifer has no closures, so progress is a named function in `progress`,
-called with a `download.Progress` after each piece written (at most 64 KiB):
+`progress` takes a function (named, or a func literal), called with a `download.Progress` after each piece written (at most 64 KiB):
 
 ```jennifer
 use io;
@@ -106,9 +102,9 @@ func show(p as download.Progress) {
     io.eprintf("\r%d / %d bytes (attempt %d)", $p.received, $p.total, $p.attempt);
 }
 
-def o as download.Options init download.defaultOptions();
+def o as download.Options init download.Options{};
 $o.progress = show;
-download.downloadWith($url, "app.tar.gz", $o);
+download.download($url, "app.tar.gz", $o);
 ```
 
 `total` is -1 when the server sends no length. A throw from the callback

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S jennifer run
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * Interrupt a download and resume it, against a local server:
@@ -50,7 +50,7 @@ func interrupt(p as download.Progress) {
 def dir as string init fs.makeTempDir();
 def data as bytes init crypto.randBytes(1048576);
 fs.writeBytes($dir + "/served.bin", $data);
-def srv as httpd.Server init httpd.listenWith("127.0.0.1:0", httpd.Options{etag: true});
+def srv as httpd.Server init httpd.listen("127.0.0.1:0", httpd.Options{etag: true});
 def file as string init $dir + "/served.bin";
 def t as task of null init spawn {
     serve($srv, $file, 2);
@@ -58,17 +58,14 @@ def t as task of null init spawn {
 def url as string init "http://" + httpd.address($srv) + "/served.bin";
 def target as string init $dir + "/copy.bin";
 
-def o as download.Options init download.defaultOptions();
-$o.progress = interrupt;
 try {
-    download.downloadWith($url, $target, $o);
+    download.download($url, $target, download.Options{progress: interrupt});
 } catch (e) {
     io.printf("first call: %s\n", $e.message);
 }
 
-def again as download.Options init download.defaultOptions();
-$again.sha256 = encoding.toText("hex", hash.compute("sha256", $data));
-def r as download.Result init download.downloadWith($url, $target, $again);
+def sha as string init encoding.toText("hex", hash.compute("sha256", $data));
+def r as download.Result init download.download($url, $target, download.Options{sha256: $sha});
 io.printf("second call: %d bytes, resumed %t, sha256 %s\n", $r.bytes, $r.resumed, $r.sha256[0..16]);
 io.printf("identical: %t\n", fs.readBytes($target) == $data);
 

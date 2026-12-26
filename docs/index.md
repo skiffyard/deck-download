@@ -1,6 +1,3 @@
-<!-- SPDX-License-Identifier: LGPL-3.0-only -->
-<!-- SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev> -->
-
 # @skiffyard/download
 
 Downloads an `http://` or `https://` URL to a file, the way a release
@@ -16,18 +13,19 @@ not grow with the file.
 use io;
 import "@skiffyard/download/" as download;
 
-def o as download.Options init download.defaultOptions();
-$o.checksumUrl = "https://example.com/releases/1.2.0/SHA256SUMS";
-def r as download.Result init download.downloadWith(
+def o as download.Options init download.Options{
+    checksumUrl: "https://example.com/releases/1.2.0/SHA256SUMS"
+};
+def r as download.Result init download.download(
     "https://example.com/releases/1.2.0/app.tar.gz", "app.tar.gz", $o);
 io.printf("%d bytes, sha256 %s\n", $r.bytes, $r.sha256);
 ```
 
 ## Conventions
 
-Snippets import the deck as `download` and build `Options` from
-`download.defaultOptions()` or the zero value, then set fields. Calling
-`downloadWith` again after a failure resumes where the part file ends.
+Snippets import the deck as `download` and build `Options` with a
+literal naming the fields that differ from the defaults. Calling
+`download` again after a failure resumes where the part file ends.
 
 ## Guides
 
@@ -40,7 +38,7 @@ Snippets import the deck as `download` and build `Options` from
 
 ## Requirements
 
-Jennifer 0.29.0 or newer (`http.openStream`), the default `jennifer` binary
+Jennifer 0.31.0 or newer, the default `jennifer` binary
 (not `jennifer-tiny`: no `net`), and the `net` capability. Add it with:
 
 ```sh

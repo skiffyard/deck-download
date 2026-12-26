@@ -1,6 +1,3 @@
-<!-- SPDX-License-Identifier: LGPL-3.0-only -->
-<!-- SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev> -->
-
 # Verifying
 
 Every download's sha256 is computed (`Result.sha256`). The options add
@@ -13,18 +10,18 @@ a part that fails is deleted.
 | `checksumUrl` | the file's sha256 equals its entry in this checksum file |
 | `signatureUrl` + `publicKey` | an Ed25519 signature over the checksum file, or over the file when there is no checksum file |
 
-The checksum file and the signature are fetched first (same headers,
-timeouts, redirects and retries, no mirrors), so a missing entry or a bad
-signature fails before the download starts.
+The checksum file and the signature are fetched first (same timeouts,
+redirects and retries, no mirrors; `headers` only at the origin of the
+download's URL), so a missing entry or a bad signature fails before the download starts.
 
 ## Checksum files
 
 ```jennifer
 import "@skiffyard/download/" as download;
 
-def o as download.Options init download.defaultOptions();
+def o as download.Options init download.Options{};
 $o.checksumUrl = "https://example.com/releases/1.2.0/SHA256SUMS";
-download.downloadWith("https://example.com/releases/1.2.0/app.tar.gz", "app.tar.gz", $o);
+download.download("https://example.com/releases/1.2.0/app.tar.gz", "app.tar.gz", $o);
 ```
 
 The entry looked up is `checksumName`, or the last path segment of the URL
@@ -77,11 +74,11 @@ keys are not read; only public keys and detached signatures are.
 use fs;
 import "@skiffyard/download/" as download;
 
-def o as download.Options init download.defaultOptions();
+def o as download.Options init download.Options{};
 $o.checksumUrl = "https://example.com/releases/1.2.0/SHA256SUMS";
 $o.signatureUrl = "https://example.com/releases/1.2.0/SHA256SUMS.minisig";
 $o.publicKey = fs.readString("release.pub");     # the project's minisign key
-download.downloadWith("https://example.com/releases/1.2.0/app.tar.gz", "app.tar.gz", $o);
+download.download("https://example.com/releases/1.2.0/app.tar.gz", "app.tar.gz", $o);
 ```
 
 Signing the checksum file is the cheap way: it is small, and the file is

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -129,13 +129,14 @@ export def struct DownloadError {
 };
 
 /**
- * How a download runs. The zero value is usable: a 1 GiB cap, a 30 s idle
- * timeout, no redirects, no retries, no checks. `defaultOptions()` adds
- * redirects and retries.
+ * How a download runs. `Options{}` is up to 5 redirects and 3 retries, a
+ * 1 GiB cap, a 30 s idle timeout and no checks; a literal names only the
+ * fields it changes.
  *
  * @field mirrors {list of string} further URLs of the same file, tried in order when one fails
  * @field headers {map of string to string} request headers (not `Range` or `If-Range`);
- *   dropped on a redirect to another origin
+ *   sent only to the origin (scheme, host, port) of the URL given to `download`, not to a
+ *   mirror, checksum file, signature or redirect target at another one
  * @field sha256 {string} the expected sha256 in hex, "" for none
  * @field checksumUrl {string} the URL of a `SHA256SUMS` or `*.sha256` file, "" for none
  * @field checksumName {string} the entry to look up in it; "" for the last path segment of the URL
@@ -145,27 +146,28 @@ export def struct DownloadError {
  *   key, or 64 hex digits)
  * @field maxBytes {int} the largest file accepted, 0 = `DEFAULT_MAX_BYTES`, `math.MAX_INT` = none
  * @field timeoutMs {int} connect and idle timeout per read, 0 = 30 s, `math.MAX_INT` = no idle one
- * @field maxRedirects {int} 3xx hops followed per request, 0 = none
- * @field maxRetries {int} retries per URL after a transient failure, 0 = none
- * @field backoffMs {int} first pause before a retry, doubled per retry, at most 30 s; 0 = 250
+ * @field maxRedirects {int} 3xx hops followed per request (default 5), 0 = none
+ * @field maxRetries {int} retries per URL after a transient failure (default 3), 0 = none
+ * @field backoffMs {int} first pause before a retry (default 500), doubled per retry, at most 30 s;
+ *   0 = 250
  * @field tlsOptions {net.TLSOptions} TLS settings for `https://` (a private CA)
  * @field progress {func} called with a `Progress` after each piece written; null for none
  */
 export def struct Options {
-    mirrors as list of string,
-    headers as map of string to string,
-    sha256 as string,
-    checksumUrl as string,
-    checksumName as string,
-    signatureUrl as string,
-    publicKey as string,
-    maxBytes as int,
-    timeoutMs as int,
-    maxRedirects as int,
-    maxRetries as int,
-    backoffMs as int,
-    tlsOptions as net.TLSOptions,
-    progress as func
+    mirrors as list of string init [],
+    headers as map of string to string init {},
+    sha256 as string init "",
+    checksumUrl as string init "",
+    checksumName as string init "",
+    signatureUrl as string init "",
+    publicKey as string init "",
+    maxBytes as int init 0,
+    timeoutMs as int init 0,
+    maxRedirects as int init 5,
+    maxRetries as int init 3,
+    backoffMs as int init 500,
+    tlsOptions as net.TLSOptions init net.TLSOptions{},
+    progress as func init null
 };
 
 /**
@@ -340,17 +342,13 @@ func safeUrl(url as string) as string {
 # --- options ---------------------------------------------------------------
 
 /**
- * The options most downloads want: up to 5 redirects and 3 retries with a
- * 500 ms first backoff; everything else as in the zero `Options`.
+ * The default options, `Options{}`.
  *
  * @return {Options} the options
+ * @deprecated use `download.Options{}`; removed in the next minor release
  */
 export func defaultOptions() as Options {
-    def o as Options;
-    $o.maxRedirects = 5;
-    $o.maxRetries = 3;
-    $o.backoffMs = 500;
-    return $o;
+    return Options{};
 }
 
 func isHex(s as string, n as int) as bool {
@@ -459,6 +457,18 @@ func ownHeaders(headers as map of string to string) as map of string to string {
         }
     }
     return $out;
+}
+
+# headersFor is the caller's headers when `target` has the origin of `url`, the
+# download's own URL, else none: they are meant for that origin.
+func headersFor(
+    url as string,
+    target as string,
+    headers as map of string to string) as map of string to string {
+    if (originOf($target) == originOf($url)) {
+        return $headers;
+    }
+    return {};
 }
 
 # nextHop is where a 3xx points: its Location resolved against the URL it
@@ -649,10 +659,12 @@ func smallOnce(
     return $out;
 }
 
-# fetchSmall fetches a checksum or signature file of at most `cap` bytes.
-func fetchSmall(url as string, cap as int, o as Options) as bytes {
+# fetchSmall fetches a checksum or signature file of at most `cap` bytes, with
+# the caller's headers when it is at the origin of `origin`.
+func fetchSmall(url as string, cap as int, o as Options, origin as string) as bytes {
     def small as Options init $o;
     $small.maxBytes = $cap;
+    $small.headers = headersFor($origin, $url, $o.headers);
     return retrying($url, "", $small, smallOnce, channel.make(1)).data;
 }
 
@@ -712,6 +724,16 @@ func writeMeta(target as string, m as Meta) {
     def tmp as string init metaOf($target) + ".tmp";
     fs.writeString($tmp, json.encode($m));
     fs.rename($tmp, metaOf($target));
+}
+
+# storeValidator writes the validator file of a new answer, or drops an older
+# one when the answer has no validator.
+func storeValidator(target as string, validator as string, total as int) {
+    if ($validator == "") {
+        removeIfThere(metaOf($target));
+        return;
+    }
+    writeMeta($target, Meta{ifRange: $validator, total: $total});
 }
 
 # partState is what a part file can be resumed from: its size when it has a
@@ -842,7 +864,7 @@ func misfit(target as string, url as string, size as int, message as string) {
 }
 
 # report calls the progress callback. Its throw passes on unchanged, `mark`
-# holding a value to tell `retrying` and `downloadWith` not to classify it.
+# holding a value to tell `retrying` and `download` not to classify it.
 func report(progress as func, p as Progress, mark as channel of bool) {
     try {
         $progress($p);
@@ -876,6 +898,7 @@ func fileOnce(
     def total as int init -1;
     def body as int init -1;
     def mode as string init "write";
+    def validator as string init "";
     if ($s.status == 206 and $st.offset == 0) {
         fail("range", $op.url, 206, 0, "a 206 to a request without Range");
     } elseif ($s.status == 206) {
@@ -904,12 +927,7 @@ func fileOnce(
         if ($total > $o.maxBytes) {
             overCap($o.maxBytes);
         }
-        def v as string init validatorOf($s.headers);
-        if ($v == "") {
-            removeIfThere(metaOf($target));
-        } else {
-            writeMeta($target, Meta{ifRange: $v, total: $total});
-        }
+        $validator = validatorOf($s.headers);
     } else {
         return refused($op, $st.offset);
     }
@@ -918,6 +936,10 @@ func fileOnce(
     }
     def f as fs.File init fs.open(partOf($target), $mode);
     defer fs.close($f);
+    # Only once the old bytes are gone: they must never meet the new validator.
+    if ($mode == "write") {
+        storeValidator($target, $validator, $total);
+    }
     def got as int init 0;
     while (true) {
         def r as http.StreamRead init http.readStream($s);
@@ -983,29 +1005,14 @@ export func fileSha256(path as string) as string {
 
 # unescapeName undoes GNU's escaping of a name with a backslash or line break.
 func unescapeName(name as string, line as int) as string {
-    def out as string init "";
-    def i as int init 0;
-    while ($i < len($name)) {
-        def c as string init $name[$i..$i + 1];
-        if ($c == "\\") {
-            def n as string init "";
-            if ($i + 1 < len($name)) {
-                $n = $name[$i + 1..$i + 2];
-            }
-            if ($n == "\\") {
-                $out = $out + "\\";
-            } elseif ($n == "n") {
-                $out = $out + "\n";
-            } else {
-                fail("checksum-file", "", 0, 0, "line {$line}: a bad escape in the file name");
-            }
-            $i = $i + 2;
-        } else {
-            $out = $out + $c;
-            $i = $i + 1;
-        }
+    if (not regex.matches('^([^\\]|\\[\\n])*$', $name)) {
+        fail("checksum-file", "", 0, 0, "line {$line}: a bad escape in the file name");
     }
-    return $out;
+    def parts as list of string init [];
+    for (def part in strings.split($name, "\\\\")) {
+        $parts[] = strings.replace($part, "\\n", "\n");
+    }
+    return strings.join($parts, "\\");
 }
 
 /**
@@ -1266,7 +1273,7 @@ func planChecks(url as string, o as Options) as Plan {
     }
     if ($o.checksumUrl == "") {
         if ($o.signatureUrl != "") {
-            $plan.fileSig = fetchSmall($o.signatureUrl, SIGNATURE_MAX_BYTES, $o);
+            $plan.fileSig = fetchSmall($o.signatureUrl, SIGNATURE_MAX_BYTES, $o, $url);
             signatureOf($plan.fileSig, $o.signatureUrl);
             $plan.signsFile = true;
         }
@@ -1276,10 +1283,10 @@ func planChecks(url as string, o as Options) as Plan {
     if ($name == "") {
         $name = nameOf($url);
     }
-    def sums as bytes init fetchSmall($o.checksumUrl, CHECKSUM_MAX_BYTES, $o);
+    def sums as bytes init fetchSmall($o.checksumUrl, CHECKSUM_MAX_BYTES, $o, $url);
     if ($o.signatureUrl != "") {
         def s as Signature init signatureOf(
-            fetchSmall($o.signatureUrl, SIGNATURE_MAX_BYTES, $o),
+            fetchSmall($o.signatureUrl, SIGNATURE_MAX_BYTES, $o, $url),
             $o.signatureUrl);
         def signed as bytes init $sums;
         if ($s.prehashed) {
@@ -1375,19 +1382,6 @@ func finish(target as string, url as string, digest as string, out as Outcome) a
 }
 
 /**
- * Download a URL to a file with `defaultOptions()`: up to 5 redirects and 3
- * retries, a 1 GiB cap, no checks. See `downloadWith`.
- *
- * @param url {string} the http:// or https:// URL
- * @param path {string} the file to write
- * @return {Result} the finished download
- * @throws {DownloadError} see `downloadWith`
- */
-export func download(url as string, path as string) as Result {
-    return downloadWith($url, $path, defaultOptions());
-}
-
-/**
  * Download a URL to a file. The body goes into `<path>.part`; a part left by
  * an earlier call is resumed when its validator file says how (`Range` from
  * its size, `If-Range` with the stored validator). A transient failure is
@@ -1399,13 +1393,14 @@ export func download(url as string, path as string) as Result {
  *
  * @param url {string} the http:// or https:// URL
  * @param path {string} the file to write
- * @param options {Options} mirrors, checks, caps, timeouts, retries, progress
+ * @param opts? {Options} mirrors, checks, caps, timeouts, retries, progress; left out,
+ *   `Options{}`
  * @return {Result} the finished download
  * @throws {DownloadError} the deck's own failures (see `reason`); "limit", "timeout",
  *   "closed", "cancelled", "net", "http" and `fs` errors pass on
  */
-export func downloadWith(url as string, path as string, options as Options) as Result {
-    def o as Options init checked($url, $path, $options);
+export func download(url as string, path as string, opts? as Options) as Result {
+    def o as Options init checked($url, $path, $opts);
     def plan as Plan init planChecks($url, $o);
     def urls as list of string init [$url];
     for (def m in $o.mirrors) {
@@ -1414,7 +1409,9 @@ export func downloadWith(url as string, path as string, options as Options) as R
     def mark as channel of bool init channel.make(1);
     for (def i in 0..len($urls)) {
         try {
-            def out as Outcome init retrying($urls[$i], $path, $o, fileOnce, $mark);
+            def here as Options init $o;
+            $here.headers = headersFor($url, $urls[$i], $o.headers);
+            def out as Outcome init retrying($urls[$i], $path, $here, fileOnce, $mark);
             def digest as string init fileSha256(partOf($path));
             checkPart($urls[$i], $path, $plan, $digest, $o);
             return finish($path, $urls[$i], $digest, $out);
@@ -1434,4 +1431,18 @@ export func downloadWith(url as string, path as string, options as Options) as R
         }
     }
     throw Error{kind: "runtime", message: "download: unreachable"};
+}
+
+/**
+ * `download` under its earlier name.
+ *
+ * @param url {string} the http:// or https:// URL
+ * @param path {string} the file to write
+ * @param options {Options} mirrors, checks, caps, timeouts, retries, progress
+ * @return {Result} the finished download
+ * @throws {DownloadError} as `download`
+ * @deprecated use `download.download`; removed in the next minor release
+ */
+export func downloadWith(url as string, path as string, options as Options) as Result {
+    return download($url, $path, $options);
 }

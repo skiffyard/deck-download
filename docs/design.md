@@ -1,6 +1,3 @@
-<!-- SPDX-License-Identifier: LGPL-3.0-only -->
-<!-- SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev> -->
-
 # Design
 
 ## Scope
@@ -20,9 +17,10 @@ signatures, and any lock against two processes downloading to one path.
   renamed over `path` and the directory synced: `path` never holds a partial
   or unchecked file.
 - **The validator beside the part.** The `If-Range` value (strong ETag, else
-  Last-Modified) and the size are kept in `<path>.part.meta`, written before
-  the first body byte by write-and-rename. A part without one is not resumed:
-  without `If-Range`, a server whose file changed would append new bytes to
+  Last-Modified) and the size are kept in `<path>.part.meta`, written by
+  write-and-rename before the first body byte, after an older part is emptied:
+  a new validator beside old bytes would resume the wrong file. A part without
+  one is not resumed: without `If-Range`, a server whose file changed would append new bytes to
   old ones. A weak ETag is not a valid `If-Range` value.
 - **The server decides.** Resuming sends `Range` and `If-Range` and follows
   the answer: `206` appends, `200` starts over (no second request), `416`
@@ -41,19 +39,20 @@ signatures, and any lock against two processes downloading to one path.
   digest was found. With mirrors, the next one is tried from zero.
 - **Redirects in the deck.** `openStream` follows none. The deck follows up
   to `maxRedirects`, refuses `https` to `http` and non-http schemes, and drops
-  the caller's headers on a cross-origin hop, as `http.send` does.
+  the caller's headers on a cross-origin hop, as `http.send` does. The same
+  rule covers mirrors, the checksum file and the signature: `headers` go only
+  to the origin of the download's own URL.
 - **Retries.** A GET is safe to repeat, so transport failures, timeouts, a
   cut body and 408 / 429 / 5xx are retried, each attempt resuming. A TLS
   failure, a cap, a cancel, a malformed answer and 4xx are not. Backoff
   doubles from `backoffMs`, raised to a `Retry-After` in seconds, capped at
   30 s.
-- **Progress as a function value.** Jennifer has no closures; a named
-  function in `Options.progress` gets a `Progress` per piece. A throw from it
-  stops the download and keeps the part, which doubles as a cancel. It passes
-  on unchanged, never retried or sent to a mirror: `report` puts a value in a
+- **Progress as a function value.** A function in `Options.progress` gets a
+  `Progress` per piece. A throw from it stops the download and keeps the part,
+  which doubles as a cancel. It passes on unchanged, never retried or sent to a mirror: `report` puts a value in a
   `channel` made per call before it passes the throw on, and the retry and
-  mirror loops rethrow while that channel holds one (no closures, and a
-  module keeps no mutable state).
+  mirror loops rethrow while that channel holds one (a module keeps no
+  mutable state).
 - **Checks first.** The checksum file and signature are fetched and verified
   before the download, so a wrong key, a missing entry or a malformed file
   costs no bandwidth.
@@ -114,7 +113,7 @@ is tested upstream), a TLS failure not being retried, and cancellation.
 
 ## Dependencies on the interpreter
 
-`>=0.29.0`: `http.openStream` / `readStream` / `closeStream` arrived in
-0.29.0. Also used: `fs.sync`, `fs.syncDir`, `fs.rename`, `hash.stream`
+`>=0.31.0`: the optional `opts? as Options` with its field defaults. Also
+used: `http.openStream`, `fs.sync`, `fs.syncDir`, `fs.rename`, `hash.stream`
 (`sha256`, `blake2b-512`), `crypto.verify("ed25519", ...)`, `uri.resolve`.
 `net` makes it a default-binary deck: `jennifer-tiny` has no network.

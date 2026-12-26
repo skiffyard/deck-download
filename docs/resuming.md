@@ -1,6 +1,3 @@
-<!-- SPDX-License-Identifier: LGPL-3.0-only -->
-<!-- SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev> -->
-
 # Resuming
 
 A download writes two files beside its target `path`:
@@ -12,7 +9,8 @@ A download writes two files beside its target `path`:
 
 The validator file is the deck's own JSON, `{"ifRange":"\"v1\"","total":307}`,
 written to a temporary name and renamed, so it is never half-written. It is
-written before the first body byte and deleted once the file is in place.
+written once an older part is emptied, before the first body byte, and
+deleted once the file is in place.
 
 ## The validator
 
@@ -64,16 +62,16 @@ completes, each request asking only for the rest.
 ## Across calls
 
 Any failure but a failed check leaves the part file, so calling
-`downloadWith` again resumes it:
+`download` again resumes it:
 
 ```jennifer
 import "@skiffyard/download/" as download;
 
-def o as download.Options init download.defaultOptions();
+def o as download.Options init download.Options{};
 def done as bool init false;
 while (not $done) {
     try {
-        download.downloadWith($url, "big.iso", $o);
+        download.download($url, "big.iso", $o);
         $done = true;
     } catch (e) {
         if ($e.kind != "timeout" and $e.kind != "closed" and $e.kind != "net") {

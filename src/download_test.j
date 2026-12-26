@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * White-box tests for download: jennifer test src/download_test.j
@@ -259,15 +259,13 @@ func textReply(text as string) as Reply {
 }
 
 /**
- * Options for a test: a 5 s timeout as a failure bound, a 1 ms backoff.
+ * Options for a test: a 5 s timeout as a failure bound, no redirects or
+ * retries, a 1 ms backoff.
  *
  * @return {Options} the options
  */
 func quick() as Options {
-    def o as Options;
-    $o.timeoutMs = 5000;
-    $o.backoffMs = 1;
-    return $o;
+    return Options{timeoutMs: 5000, maxRedirects: 0, maxRetries: 0, backoffMs: 1};
 }
 
 /**
@@ -374,14 +372,14 @@ func sigBytes(text as string) as bytes {
 }
 
 /**
- * Call `downloadWith` with arguments it must refuse before sending.
+ * Call `download` with arguments it must refuse before sending.
  *
  * @param url {string} the URL
  * @param o {Options} the options
  */
 func refusedInput(url as string, o as Options) {
     try {
-        downloadWith($url, "app.bin", $o);
+        download($url, "app.bin", $o);
         missed();
     } catch (e) {
         testing.assertEqual(reasonOf($e), "input");
@@ -396,7 +394,7 @@ func testFreshDownload() {
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
     def f as Fake init fake([whole(['ETag: "v1"'])]);
-    def r as Result init downloadWith($f.base + "/files/app.bin", $target, quick());
+    def r as Result init download($f.base + "/files/app.bin", $target, quick());
     def seen as list of Seen init stopFake($f);
     testing.assertEqual(fs.readBytes($target), BODY);
     testing.assertEqual($r.bytes, len(BODY));
@@ -419,7 +417,8 @@ func testDownloadUsesTheDefaults() {
     def seen as list of Seen init stopFake($f);
     testing.assertEqual($seen[1].target, "/moved");
     testing.assertEqual($r.bytes, len(BODY));
-    def o as Options init defaultOptions();
+    def o as Options init Options{};
+    testing.assertEqual($o, defaultOptions());
     testing.assertEqual(
         [$o.maxRedirects, $o.maxRetries, $o.backoffMs, $o.maxBytes],
         [5, 3, 500, 0]);
@@ -431,7 +430,7 @@ func testResumeFromAPartFile() {
     def target as string init $dir + "/app.bin";
     leavePart($target, 100, '"v1"');
     def f as Fake init fake([rest(100, 'ETag: "v1"')]);
-    def r as Result init downloadWith($f.base + "/app.bin", $target, quick());
+    def r as Result init download($f.base + "/app.bin", $target, quick());
     def seen as list of Seen init stopFake($f);
     testing.assertEqual($seen[0].headers["range"], "bytes=100-");
     testing.assertEqual($seen[0].headers["if-range"], '"v1"');
@@ -447,7 +446,7 @@ func testAChangedValidatorRestarts() {
     fs.writeString(partOf($target), "stale bytes of an older file");
     writeMeta($target, Meta{ifRange: '"old"', total: 999});
     def f as Fake init fake([whole(['ETag: "new"'])]);
-    def r as Result init downloadWith($f.base + "/app.bin", $target, quick());
+    def r as Result init download($f.base + "/app.bin", $target, quick());
     def seen as list of Seen init stopFake($f);
     testing.assertEqual($seen[0].headers["if-range"], '"old"');
     testing.assertEqual(fs.readBytes($target), BODY);
@@ -460,7 +459,7 @@ func testAServerIgnoringRangeRestarts() {
     def target as string init $dir + "/app.bin";
     leavePart($target, 50, '"v1"');
     def f as Fake init fake([whole(['ETag: "v1"'])]);
-    def r as Result init downloadWith($f.base + "/app.bin", $target, quick());
+    def r as Result init download($f.base + "/app.bin", $target, quick());
     def seen as list of Seen init stopFake($f);
     testing.assertEqual($seen[0].headers["range"], "bytes=50-");
     testing.assertEqual(fs.readBytes($target), BODY);
@@ -473,7 +472,7 @@ func testAPartWithoutValidatorIsWrittenOver() {
     def target as string init $dir + "/app.bin";
     fs.writeString(partOf($target), "junk");
     def f as Fake init fake([whole([])]);
-    downloadWith($f.base + "/app.bin", $target, quick());
+    download($f.base + "/app.bin", $target, quick());
     def seen as list of Seen init stopFake($f);
     testing.assertFalse(maps.has($seen[0].headers, "range"));
     testing.assertEqual(fs.readBytes($target), BODY);
@@ -488,7 +487,7 @@ func testTheValidatorIsKeptBesideThePart() {
         cutAt(whole(['ETag: W/"weak"', "Last-Modified: " + $lastModified]), 120)
     ]);
     try {
-        downloadWith($f.base + "/app.bin", $target, quick());
+        download($f.base + "/app.bin", $target, quick());
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "closed");
@@ -501,13 +500,30 @@ func testTheValidatorIsKeptBesideThePart() {
     testing.assertFalse(fs.exists($target));
 }
 
+func testANewValidatorNeverMeetsTheOldBytes() {
+    def dir as string init scratch();
+    defer fs.removeAll($dir);
+    def target as string init $dir + "/app.bin";
+    leavePart($target, 100, '"old"');
+    fs.mkdir(metaOf($target) + ".tmp");
+    def f as Fake init fake([whole(['ETag: "new"'])]);
+    try {
+        download($f.base + "/app.bin", $target, quick());
+        missed();
+    } catch (e) {
+        testing.assertEqual($e.kind, "runtime");
+    }
+    stopFake($f);
+    testing.assertEqual(fs.stat(partOf($target)).size, 0);
+}
+
 func testAnAnswerWithoutValidatorLeavesNone() {
     def dir as string init scratch();
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
     def f as Fake init fake([cutAt(whole(['ETag: W/"weak"']), 10)]);
     try {
-        downloadWith($f.base + "/app.bin", $target, quick());
+        download($f.base + "/app.bin", $target, quick());
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "closed");
@@ -525,7 +541,7 @@ func testACompletePartIsFinishedOn416() {
     def f as Fake init fake([
         bare("416 Range Not Satisfiable", ["Content-Range: bytes */{len(BODY)}"])
     ]);
-    def r as Result init downloadWith($f.base + "/app.bin", $target, quick());
+    def r as Result init download($f.base + "/app.bin", $target, quick());
     stopFake($f);
     testing.assertEqual(fs.readBytes($target), BODY);
     testing.assertTrue($r.resumed);
@@ -540,7 +556,7 @@ func testAnUnsatisfiable416StartsOver() {
         bare("416 Range Not Satisfiable", ["Content-Range: bytes */40"]),
         whole(['ETag: "v2"'])
     ]);
-    downloadWith($f.base + "/app.bin", $target, quick());
+    download($f.base + "/app.bin", $target, quick());
     def seen as list of Seen init stopFake($f);
     testing.assertFalse(maps.has($seen[1].headers, "range"));
     testing.assertEqual(fs.readBytes($target), BODY);
@@ -573,7 +589,7 @@ func testResumeAgainstHttpdServeFile() {
     }
     def data as bytes init binary.join($parts);
     fs.writeBytes($dir + "/served.bin", $data);
-    def srv as httpd.Server init httpd.listenWith("127.0.0.1:0", httpd.Options{etag: true});
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0", httpd.Options{etag: true});
     def file as string init $dir + "/served.bin";
     def t as task of list of string init spawn {
         return serveFileTimes($srv, $file, 2);
@@ -583,7 +599,7 @@ func testResumeAgainstHttpdServeFile() {
     def o as Options init quick();
     $o.progress = stopEarly;
     try {
-        downloadWith($url, $target, $o);
+        download($url, $target, $o);
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "stop");
@@ -592,7 +608,7 @@ func testResumeAgainstHttpdServeFile() {
     testing.assertTrue($held > 0 and $held < len($data));
     $o = quick();
     $o.sha256 = encoding.toText("hex", hash.compute("sha256", $data));
-    def r as Result init downloadWith($url, $target, $o);
+    def r as Result init download($url, $target, $o);
     def ranges as list of string init task.waitTimeout($t, 30000);
     httpd.shutdown($srv);
     testing.assertEqual($ranges, ["", "bytes={$held}-"]);
@@ -609,7 +625,7 @@ func testACutBodyIsRetriedFromWhereItStopped() {
     def f as Fake init fake([cutAt(whole(['ETag: "v1"']), 120), rest(120, 'ETag: "v1"')]);
     def o as Options init quick();
     $o.maxRetries = 1;
-    def r as Result init downloadWith($f.base + "/app.bin", $target, $o);
+    def r as Result init download($f.base + "/app.bin", $target, $o);
     def seen as list of Seen init stopFake($f);
     testing.assertEqual($seen[1].headers["range"], "bytes=120-");
     testing.assertEqual(fs.readBytes($target), BODY);
@@ -627,7 +643,7 @@ func testServerErrorsAreRetried() {
     ]);
     def o as Options init quick();
     $o.maxRetries = 2;
-    def r as Result init downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+    def r as Result init download($f.base + "/app.bin", $dir + "/app.bin", $o);
     stopFake($f);
     testing.assertEqual($r.attempts, 3);
 }
@@ -638,7 +654,7 @@ func testAClosedConnectionIsRetried() {
     def f as Fake init fake([hangUp(), whole([])]);
     def o as Options init quick();
     $o.maxRetries = 1;
-    def r as Result init downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+    def r as Result init download($f.base + "/app.bin", $dir + "/app.bin", $o);
     stopFake($f);
     testing.assertEqual($r.attempts, 2);
 }
@@ -653,7 +669,7 @@ func testRetriesRunOut() {
     def o as Options init quick();
     $o.maxRetries = 1;
     try {
-        downloadWith($f.base + "/app.bin?token=s3cret", $dir + "/app.bin", $o);
+        download($f.base + "/app.bin?token=s3cret", $dir + "/app.bin", $o);
         missed();
     } catch (e) {
         testing.assertEqual(reasonOf($e), "status");
@@ -672,7 +688,7 @@ func testA404IsNotRetried() {
     def o as Options init quick();
     $o.maxRetries = 3;
     try {
-        downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+        download($f.base + "/app.bin", $dir + "/app.bin", $o);
         missed();
     } catch (e) {
         def de as DownloadError init $e;
@@ -688,7 +704,7 @@ func testATimeoutPassesOn() {
     def o as Options init quick();
     $o.timeoutMs = 200;
     try {
-        downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+        download($f.base + "/app.bin", $dir + "/app.bin", $o);
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "timeout");
@@ -705,7 +721,7 @@ func testATransportFailurePassesOn() {
     def o as Options init quick();
     $o.maxRetries = 1;
     try {
-        downloadWith($url, $dir + "/app.bin", $o);
+        download($url, $dir + "/app.bin", $o);
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "net");
@@ -724,7 +740,7 @@ func testMirrorsAreTriedInOrder() {
     def o as Options init quick();
     $o.maxRetries = 1;
     $o.mirrors = [$f.base + "/m1/app.bin", $f.base + "/m2/app.bin"];
-    def r as Result init downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+    def r as Result init download($f.base + "/app.bin", $dir + "/app.bin", $o);
     def seen as list of Seen init stopFake($f);
     testing.assertEqual(
         [$seen[0].target, $seen[1].target, $seen[2].target, $seen[3].target],
@@ -740,7 +756,7 @@ func testTheLastMirrorsErrorIsThrown() {
     def o as Options init quick();
     $o.mirrors = [$f.base + "/m1/app.bin"];
     try {
-        downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+        download($f.base + "/app.bin", $dir + "/app.bin", $o);
         missed();
     } catch (e) {
         def de as DownloadError init $e;
@@ -769,11 +785,11 @@ func testRedirectsAreFollowedAndBounded() {
     def f as Fake init fake([$hop, whole([])]);
     def o as Options init quick();
     $o.maxRedirects = 1;
-    downloadWith($f.base + "/a/app.bin", $dir + "/app.bin", $o);
+    download($f.base + "/a/app.bin", $dir + "/app.bin", $o);
     testing.assertEqual(stopFake($f)[1].target, "/b/app.bin");
     def g as Fake init fake([$hop, $hop]);
     try {
-        downloadWith($g.base + "/a/app.bin", $dir + "/again.bin", $o);
+        download($g.base + "/a/app.bin", $dir + "/again.bin", $o);
         missed();
     } catch (e) {
         def de as DownloadError init $e;
@@ -790,10 +806,30 @@ func testACrossOriginRedirectDropsTheCallersHeaders() {
     def o as Options init quick();
     $o.maxRedirects = 1;
     $o.headers = {"Authorization": "Bearer t0k3n"};
-    downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+    download($f.base + "/app.bin", $dir + "/app.bin", $o);
     def seen as list of Seen init stopFake($f);
     testing.assertEqual($seen[0].headers["authorization"], "Bearer t0k3n");
     testing.assertFalse(maps.has($seen[1].headers, "authorization"));
+}
+
+func testHeadersStayOnTheUrlsOrigin() {
+    def dir as string init scratch();
+    defer fs.removeAll($dir);
+    def sums as string init payloadSha() + "  app.bin\n";
+    def f as Fake init fake([textReply($sums), bare("404 Not Found", []), whole([]), whole([])]);
+    def other as string init strings.replace($f.base, "127.0.0.1", "localhost");
+    def o as Options init quick();
+    $o.headers = {"Authorization": "Bearer t0k3n"};
+    $o.checksumUrl = $other + "/SHA256SUMS";
+    $o.mirrors = [$other + "/app.bin"];
+    download($f.base + "/app.bin", $dir + "/app.bin", $o);
+    downloadWith($f.base + "/app.bin", $dir + "/again.bin", Options{headers: $o.headers});
+    def seen as list of Seen init stopFake($f);
+    def sent as list of bool init [];
+    for (def s in $seen) {
+        $sent[] = maps.has($s.headers, "authorization");
+    }
+    testing.assertEqual($sent, [false, true, false, true]);
 }
 
 func testBadRedirectsFail() {
@@ -807,7 +843,7 @@ func testBadRedirectsFail() {
     $o.maxRedirects = 2;
     for (def i in 0..2) {
         try {
-            downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+            download($f.base + "/app.bin", $dir + "/app.bin", $o);
             missed();
         } catch (e) {
             testing.assertEqual(reasonOf($e), "redirect");
@@ -826,7 +862,7 @@ func testAMalformedLocationMovesToTheNextMirror() {
     def o as Options init quick();
     $o.maxRedirects = 2;
     $o.mirrors = [$f.base + "/mirror.bin"];
-    def r as Result init downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+    def r as Result init download($f.base + "/app.bin", $dir + "/app.bin", $o);
     stopFake($f);
     testing.assertEqual($r.url, $f.base + "/mirror.bin");
 }
@@ -878,7 +914,7 @@ func testAWrongContentRangeFails() {
     def o as Options init quick();
     $o.maxRetries = 2;
     try {
-        downloadWith($f.base + "/app.bin", $target, $o);
+        download($f.base + "/app.bin", $target, $o);
         missed();
     } catch (e) {
         def de as DownloadError init $e;
@@ -893,7 +929,7 @@ func testA206ToAPlainRequestFails() {
     defer fs.removeAll($dir);
     def f as Fake init fake([rest(0, 'ETag: "v1"')]);
     try {
-        downloadWith($f.base + "/app.bin", $dir + "/app.bin", quick());
+        download($f.base + "/app.bin", $dir + "/app.bin", quick());
         missed();
     } catch (e) {
         testing.assertEqual(reasonOf($e), "range");
@@ -912,7 +948,7 @@ func testAShort206BodyFails() {
         encoding.encode("utf-8", "5\r\nabcde\r\n0\r\n\r\n"));
     def f as Fake init fake([$short]);
     try {
-        downloadWith($f.base + "/app.bin", $target, quick());
+        download($f.base + "/app.bin", $target, quick());
         missed();
     } catch (e) {
         def de as DownloadError init $e;
@@ -936,7 +972,7 @@ func testALong206BodyFails() {
         $more);
     def f as Fake init fake([$long]);
     try {
-        downloadWith($f.base + "/app.bin", $target, quick());
+        download($f.base + "/app.bin", $target, quick());
         missed();
     } catch (e) {
         def de as DownloadError init $e;
@@ -962,14 +998,14 @@ func testAStarRangeMustEndAtTheStoredSize() {
         BODY[100..]);
     def f as Fake init fake([$short, $full]);
     try {
-        downloadWith($f.base + "/app.bin", $target, quick());
+        download($f.base + "/app.bin", $target, quick());
         missed();
     } catch (e) {
         testing.assertEqual(reasonOf($e), "range");
     }
     testing.assertEqual(fs.stat(partOf($target)).size, 100);
     testing.assertFalse(fs.exists($target));
-    def r as Result init downloadWith($f.base + "/app.bin", $target, quick());
+    def r as Result init download($f.base + "/app.bin", $target, quick());
     stopFake($f);
     testing.assertEqual([$r.sha256, "{$r.resumed}"], [payloadSha(), "true"]);
 }
@@ -987,7 +1023,7 @@ func testAStarRangeWithoutAStoredSizeFails() {
             BODY[100..])
     ]);
     try {
-        downloadWith($f.base + "/app.bin", $target, quick());
+        download($f.base + "/app.bin", $target, quick());
         missed();
     } catch (e) {
         testing.assertEqual(reasonOf($e), "range");
@@ -1004,7 +1040,7 @@ func testASizeChangeUnderTheSameValidatorFails() {
     writeMeta($target, Meta{ifRange: '"v1"', total: 5000});
     def f as Fake init fake([rest(100, 'ETag: "v1"')]);
     try {
-        downloadWith($f.base + "/app.bin", $target, quick());
+        download($f.base + "/app.bin", $target, quick());
         missed();
     } catch (e) {
         testing.assertEqual(reasonOf($e), "range");
@@ -1063,7 +1099,7 @@ func testAMalformedValidatorFileFails() {
     for (def text in ['{', '{"ifRange":1,"total":2}', '{"ifRange":"a","total":2,"x":1}', "[]"]) {
         fs.writeString(metaOf($target), $text);
         try {
-            downloadWith("http://127.0.0.1:9/app.bin", $target, quick());
+            download("http://127.0.0.1:9/app.bin", $target, quick());
             missed();
         } catch (e) {
             testing.assertEqual(reasonOf($e), "state");
@@ -1082,7 +1118,7 @@ func testADeclaredSizeOverTheCapFails() {
     $o.maxBytes = 100;
     $o.maxRetries = 2;
     try {
-        downloadWith($f.base + "/app.bin", $target, $o);
+        download($f.base + "/app.bin", $target, $o);
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
@@ -1099,7 +1135,7 @@ func testAnUndeclaredSizeOverTheCapFails() {
     def o as Options init quick();
     $o.maxBytes = 100;
     try {
-        downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+        download($f.base + "/app.bin", $dir + "/app.bin", $o);
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
@@ -1116,7 +1152,7 @@ func testAResumedRangeOverTheCapFails() {
     def o as Options init quick();
     $o.maxBytes = 200;
     try {
-        downloadWith($f.base + "/app.bin", $target, $o);
+        download($f.base + "/app.bin", $target, $o);
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
@@ -1134,11 +1170,11 @@ func testAGivenSha256IsChecked() {
     def f as Fake init fake([whole(['ETag: "v1"']), whole(['ETag: "v1"'])]);
     def o as Options init quick();
     $o.sha256 = strings.upper(payloadSha());
-    testing.assertEqual(downloadWith($f.base + "/app.bin", $target, $o).sha256, payloadSha());
+    testing.assertEqual(download($f.base + "/app.bin", $target, $o).sha256, payloadSha());
     $o.sha256 = strings.replicate("0", 64);
     def bad as string init $dir + "/bad.bin";
     try {
-        downloadWith($f.base + "/app.bin", $bad, $o);
+        download($f.base + "/app.bin", $bad, $o);
         missed();
     } catch (e) {
         def de as DownloadError init $e;
@@ -1161,7 +1197,7 @@ func testAChecksumMismatchMovesToTheNextMirror() {
     def o as Options init quick();
     $o.sha256 = payloadSha();
     $o.mirrors = [$f.base + "/m1/app.bin"];
-    def r as Result init downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+    def r as Result init download($f.base + "/app.bin", $dir + "/app.bin", $o);
     def seen as list of Seen init stopFake($f);
     testing.assertFalse(maps.has($seen[1].headers, "range"));
     testing.assertEqual($r.url, $f.base + "/m1/app.bin");
@@ -1175,7 +1211,7 @@ func testAChecksumFileIsFetchedFirst() {
     def o as Options init quick();
     $o.checksumUrl = $f.base + "/SHA256SUMS";
     $o.headers = {"X-Token": "t0k3n"};
-    def r as Result init downloadWith($f.base + "/files/app.bin", $dir + "/app.bin", $o);
+    def r as Result init download($f.base + "/files/app.bin", $dir + "/app.bin", $o);
     def seen as list of Seen init stopFake($f);
     testing.assertEqual([$seen[0].target, $seen[1].target], ["/SHA256SUMS", "/files/app.bin"]);
     testing.assertEqual($seen[0].headers["x-token"], "t0k3n");
@@ -1191,7 +1227,7 @@ func testAChecksumFileEntryCanBeNamed() {
     $o.checksumName = "other.bin";
     $o.sha256 = payloadSha();
     try {
-        downloadWith($f.base + "/files/app.bin", $dir + "/app.bin", $o);
+        download($f.base + "/files/app.bin", $dir + "/app.bin", $o);
         missed();
     } catch (e) {
         testing.assertEqual(reasonOf($e), "checksum");
@@ -1206,7 +1242,7 @@ func testAChecksumFileWithoutTheEntryFails() {
     def o as Options init quick();
     $o.checksumUrl = $f.base + "/SHA256SUMS?sig=x";
     try {
-        downloadWith($f.base + "/files/missing.bin", $dir + "/app.bin", $o);
+        download($f.base + "/files/missing.bin", $dir + "/app.bin", $o);
         missed();
     } catch (e) {
         def de as DownloadError init $e;
@@ -1222,7 +1258,7 @@ func testAChecksumFileOverItsCapFails() {
     def o as Options init quick();
     $o.checksumUrl = $f.base + "/SHA256SUMS";
     try {
-        downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+        download($f.base + "/app.bin", $dir + "/app.bin", $o);
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
@@ -1244,6 +1280,16 @@ func testChecksumForReadsTheFormats() {
     testing.assertEqual(checksumFor("\\" + $sha + '  a\\b', "a\\b"), $sha);
     testing.assertEqual(checksumFor($sha + "  app.bin\n" + $sha + "  app.bin\n", "app.bin"), $sha);
     testing.assertEqual(checksumFor(SUMS, "app.bin"), $sha);
+}
+
+func testALongEscapedNameIsReadInLinearTime() {
+    def name as string init strings.replicate("é", 400000) + "\\\\n";
+    def line as string init "\\" + strings.replicate("a", 64) + "  " + $name;
+    def found as task of string init spawn {
+        task.setAllocBudget(100000000);
+        return checksumFor($line + "\n", strings.replicate("é", 400000) + "\\n");
+    };
+    testing.assertEqual(task.wait($found), strings.replicate("a", 64));
 }
 
 func testChecksumForIsStrict() {
@@ -1362,7 +1408,7 @@ func testASignatureOverTheFileIsChecked() {
         $o.signatureUrl = $f.base + "/app.bin.sig";
         $o.publicKey = KEY_FILE;
         def target as string init $dir + "/" + uuid.v4();
-        downloadWith($f.base + "/app.bin", $target, $o);
+        download($f.base + "/app.bin", $target, $o);
         def seen as list of Seen init stopFake($f);
         testing.assertEqual($seen[0].target, "/app.bin.sig");
         testing.assertEqual(fs.readBytes($target), BODY);
@@ -1378,7 +1424,7 @@ func testAFileFailingItsSignatureIsDeleted() {
     $o.signatureUrl = $f.base + "/app.bin.minisig";
     $o.publicKey = KEY_FILE;
     try {
-        downloadWith($f.base + "/app.bin", $target, $o);
+        download($f.base + "/app.bin", $target, $o);
         missed();
     } catch (e) {
         testing.assertEqual(reasonOf($e), "signature");
@@ -1397,7 +1443,7 @@ func testAMalformedSignatureFailsBeforeTheDownload() {
     $o.signatureUrl = $f.base + "/app.bin.sig";
     $o.publicKey = KEY_HEX;
     try {
-        downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+        download($f.base + "/app.bin", $dir + "/app.bin", $o);
         missed();
     } catch (e) {
         testing.assertEqual(reasonOf($e), "signature");
@@ -1413,14 +1459,14 @@ func testASignedChecksumFileIsChecked() {
     $o.checksumUrl = $f.base + "/SHA256SUMS";
     $o.signatureUrl = $f.base + "/SHA256SUMS.minisig";
     $o.publicKey = KEY_FILE;
-    def r as Result init downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+    def r as Result init download($f.base + "/app.bin", $dir + "/app.bin", $o);
     stopFake($f);
     testing.assertEqual($r.sha256, payloadSha());
     def g as Fake init fake([textReply(SUMS + "\n"), textReply(SIG_SUMS)]);
     $o.checksumUrl = $g.base + "/SHA256SUMS";
     $o.signatureUrl = $g.base + "/SHA256SUMS.minisig";
     try {
-        downloadWith($g.base + "/app.bin", $dir + "/second.bin", $o);
+        download($g.base + "/app.bin", $dir + "/second.bin", $o);
         missed();
     } catch (e) {
         def de as DownloadError init $e;
@@ -1492,7 +1538,7 @@ func testInputIsCheckedBeforeAnythingIsSent() {
     $k.checksumUrl = "http://127.0.0.1:9/SUMS";
     refusedInput("http://127.0.0.1:9/", $k);
     try {
-        downloadWith($ok, "", quick());
+        download($ok, "", quick());
         missed();
     } catch (e) {
         testing.assertEqual(reasonOf($e), "input");
@@ -1506,7 +1552,7 @@ func testProgressIsReported() {
     def f as Fake init fake([whole([])]);
     def o as Options init quick();
     $o.progress = noteProgress;
-    downloadWith($f.base + "/app.bin", $dir + "/app.bin", $o);
+    download($f.base + "/app.bin", $dir + "/app.bin", $o);
     stopFake($f);
     def lines as list of string init strings.split(
         strings.trimSuffix(fs.readString(PROGRESS_LOG), "\n"),
@@ -1523,7 +1569,7 @@ func testAThrowFromProgressStopsAndKeepsThePart() {
     $o.progress = stopEarly;
     $o.maxRetries = 2;
     try {
-        downloadWith($f.base + "/app.bin", $target, $o);
+        download($f.base + "/app.bin", $target, $o);
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "stop");
@@ -1544,7 +1590,7 @@ func testAGenericThrowFromProgressPassesOnUnchanged() {
         $o.maxRetries = 2;
         $o.mirrors = [$f.base + "/mirror.bin"];
         try {
-            downloadWith($f.base + "/app.bin", $target, $o);
+            download($f.base + "/app.bin", $target, $o);
             missed();
         } catch (e) {
             testing.assertEqual($e.message, "from the callback at {len(BODY)}");

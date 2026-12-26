@@ -1,6 +1,3 @@
-<!-- SPDX-License-Identifier: LGPL-3.0-only -->
-<!-- SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev> -->
-
 # download cheatsheet
 
 Every export of `@skiffyard/download`. Guides are listed in
@@ -29,16 +26,15 @@ and `fs` errors pass on unchanged.
 
 ## Types
 
-A literal of a deck struct names every field, so build `Options` from
-`download.defaultOptions()` or the zero value (`def o as download.Options;`)
-and set fields.
+Every `Options` field has a default, so a literal names only the fields it
+changes.
 
 ### `Options`
 
 | Field | Meaning |
 |---|---|
 | `mirrors as list of string` | further URLs of the same file, tried in order |
-| `headers as map of string to string` | request headers, not `Range` / `If-Range`; dropped on a cross-origin redirect |
+| `headers as map of string to string` | request headers, not `Range` / `If-Range`; sent only to the origin of the download's URL |
 | `sha256 as string` | the expected sha256 in hex; `""` for none |
 | `checksumUrl as string` | a `SHA256SUMS` / `*.sha256` file to read the sha256 from; `""` for none |
 | `checksumName as string` | its entry to use; `""` for the URL's last path segment |
@@ -46,9 +42,9 @@ and set fields.
 | `publicKey as string` | the key for it: a signify / minisign key file or key line, or 64 hex digits |
 | `maxBytes as int` | the largest file; 0 = `DEFAULT_MAX_BYTES`, `math.MAX_INT` = none |
 | `timeoutMs as int` | connect and idle timeout per read; 0 = 30 s |
-| `maxRedirects as int` | 3xx hops per request; 0 = none |
-| `maxRetries as int` | retries per URL after a transient failure; 0 = none |
-| `backoffMs as int` | first pause before a retry, doubled per retry, at most 30 s; 0 = 250 |
+| `maxRedirects as int` | 3xx hops per request; default 5, 0 = none |
+| `maxRetries as int` | retries per URL after a transient failure; default 3, 0 = none |
+| `backoffMs as int` | first pause before a retry, doubled per retry, at most 30 s; default 500, 0 = 250 |
 | `tlsOptions as net.TLSOptions` | TLS for `https://` (`caCert`, ...) |
 | `progress as func` | called with a `Progress` after each piece written; unset for none |
 
@@ -89,10 +85,10 @@ Every error of kind `"download"`.
 
 | Function | Returns | Does |
 |---|---|---|
-| `download.download(url, path)` | `Result` | `downloadWith` with `defaultOptions()` |
-| `download.downloadWith(url, path, options)` | `Result` | download into `<path>.part`, resume, retry, try mirrors, check, rename to `path` |
-| `download.defaultOptions()` | `Options` | 5 redirects, 3 retries, 500 ms first backoff |
+| `download.download(url, path, opts?)` | `Result` | download into `<path>.part`, resume, retry, try mirrors, check, rename to `path` |
 | `download.discard(path)` | `null` | delete the part and validator files of `path` |
+| `download.downloadWith(url, path, options)` | `Result` | deprecated name of `download` |
+| `download.defaultOptions()` | `Options` | deprecated: `download.Options{}` |
 
 ## Checking
 
