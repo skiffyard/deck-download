@@ -141,6 +141,11 @@ tools/check-examples.sh                # every example still works
   wrapping it.
 - `{` in a `"..."` string starts an interpolation; write `\{`, or use a raw
   `'...'` string.
+- Options go in **one optional struct**, `opts? as Options`, whose fields
+  declare their defaults (Jennifer 0.31.0 or later). Never add an `xWith`
+  twin of a function or a chain of `with*` builders; below a 0.31.0 floor add
+  none, and when the floor reaches 0.31.0 deprecate the ones there are and
+  remove them in the next minor release.
 - In CI `jennifer` runs in a container that mounts only the checkout. Test
   fixtures go *inside* the repository, and paths passed to programs are
   *relative*.

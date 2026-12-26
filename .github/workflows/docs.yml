@@ -44,6 +44,6 @@ jobs:
       contents: read
       pages: write
       id-token: write
-    uses: jennifer-language/grimoire/.github/workflows/docs-pages.yml@0.8.0
+    uses: jennifer-language/grimoire/.github/workflows/docs-pages.yml@0.12.0
     with:
-      image: ghcr.io/jennifer-language/grimoire:0.8.0
+      image: ghcr.io/jennifer-language/grimoire:0.12.0

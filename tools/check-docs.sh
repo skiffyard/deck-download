@@ -208,9 +208,13 @@ for d in docs:
         if args == '...':          # prose, naming the call rather than making it
             continue
         got = arity(args)
-        if got != len(funcs[ns, name]):
+        params = funcs[ns, name]
+        # an optional last parameter (`opts? as Options`) may be left out
+        least = len(params) - 1 if params and params[-1].endswith('?') else len(params)
+        if not least <= got <= len(params):
+            takes = str(len(params)) if least == len(params) else f"{least} or {len(params)}"
             note(d, f"{ns}.{name}({args}) passes {got} argument(s), "
-                    f"the code takes {len(funcs[ns, name])}")
+                    f"the code takes {takes}")
     for m in re.finditer(r'\b(' + ns_alt + r')\.([A-Z][A-Za-z0-9_]*(?:\.[A-Za-z]\w*)?)\b(?!\()',
                          text):
         if (m.group(1), m.group(2)) not in known:
@@ -375,7 +379,7 @@ for f in sources + sorted(glob.glob('tools/*.j')) + sorted(glob.glob('examples/*
             real = [p.strip().split(' as ')[0].strip()
                     for p in fn.group(2).split(',') if p.strip()]
             tags_match(f, 'func', fn.group(1), 'param',
-                       re.findall(r'@param\s+(\w+)\s+\{', doc), real)
+                       re.findall(r'@param\s+(\w+\??)\s+\{', doc), real)
         st = re.match(r'(?:export )?def struct (\w+)', decl)
         if st:
             body = re.search(r'def struct ' + st.group(1) + r' \{(.*?)\};', src, re.S)

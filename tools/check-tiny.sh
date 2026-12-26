@@ -27,11 +27,20 @@
 # Either way the constrained build's own limits apply (a smaller call-depth
 # limit, no network stack) - which is the point.
 #
+# A deck that makes no claim is skipped, as CI skips it.
+#
 # Usage: tools/check-tiny.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source tools/deck-lib.sh
 deck_load
+
+# The claim CI's tiny job checks first: a deck without engines.jennifer-tiny
+# makes none, and may need what the constrained build lacks (net).
+if [[ "$DECK_TINY" != yes ]]; then
+    echo "$DECK_NAME does not claim jennifer-tiny; skipped"
+    exit 0
+fi
 
 dev="${JENNIFER_TINY_DEV:-}"
 if [[ -z "$dev" ]] && command -v jennifer-tiny-dev >/dev/null 2>&1; then
