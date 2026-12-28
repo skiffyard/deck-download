@@ -1,9 +1,9 @@
 # tools/shared.lock - written by the template's tools/sync-deck.sh. Do not
 # edit: tools/check-shared.sh fails CI when a file below differs from it.
-# source: template 4619757, synced 2026-12-26
+# source: template 1e2b4e3-dirty, synced 2026-12-27
 5af0423a76302339ba06172dd25742e1538b1f6abc77a0a692bc7ceaefeafc1d  .github/workflows/test.yml
 66633ff43b9729cf48013c484b63dae407c299946e6ce8d1fe046d126dfd1463  .github/workflows/release.yml
-9c3db9409ab7fbefb987f5257349da8e624457683acef1746c8e845599ef03a3  .github/workflows/docs.yml
+87446ea8f4f852347b656cf90d30e432b9005361eab8f2b62db376c0bf73f0d6  .github/workflows/docs.yml
 b42310c5bccca63fa0bfc3562261b64993f833d3641dfd8125fc3fa349533331  .github/actions/setup-jennifer/action.yml
 3820b510aca479f53fe0016280b65471710b9ebeaa5c7ebf47d056281d6c05dc  .github/actions/install-jennifer/action.yml
 b7b50a4353f3fbf1ae46cdbe83a338ebf6638e18fa41ecc18f1c1818c6249380  tools/deck-lib.sh
