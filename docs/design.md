@@ -22,6 +22,10 @@ signatures, and any lock against two processes downloading to one path.
   a new validator beside old bytes would resume the wrong file. A part without
   one is not resumed: without `If-Range`, a server whose file changed would append new bytes to
   old ones. A weak ETag is not a valid `If-Range` value.
+- **The part belongs to its URL.** The validator file holds the sha256 of the
+  URL (not the URL, which may carry a token). Without a check of the complete
+  file, a part from another URL starts over: a mirror that honours `Range` but
+  ignores `If-Range` would otherwise have its half joined to another file's.
 - **The server decides.** Resuming sends `Range` and `If-Range` and follows
   the answer: `206` appends, `200` starts over (no second request), `416`
   with the part's size finishes. The deck never compares validators itself.
@@ -102,6 +106,8 @@ is tested upstream), a TLS failure not being retried, and cancellation.
 
 ## Known limitations and open questions
 
+- A body whose end is the end of the connection (no `Content-Length`, no
+  chunking) cannot be told from a cut one; only a check notices.
 - One download per path at a time; nothing locks the part file.
 - `Retry-After` as an HTTP date is ignored (the backoff applies).
 - A server sending `Content-Encoding` is saved as sent; the deck asks for no

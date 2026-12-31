@@ -85,7 +85,8 @@ Signing the checksum file is the cheap way: it is small, and the file is
 then checked by its sha256. A signature over the file itself is checked on
 the part file: a prehashed minisign signature is hashed a piece at a time,
 the other forms need the whole file in memory and are refused (`"limit"`)
-above 256 MiB (`SIGNED_MAX_BYTES`).
+above 256 MiB (`SIGNED_MAX_BYTES`): before the body when the server announces
+the size, else once it is passed, and the part is deleted.
 
 `download.verifySignature(message, signature, publicKey)` checks a signature
 over bytes in memory and returns whether it verifies; a malformed signature

@@ -35,6 +35,11 @@ query stays out of logs. `offset` is the part file's size when it failed.
 `status` is the HTTP status of the answer that failed for `"status"`,
 `"redirect"` and `"range"` (always `206`), else 0.
 
+A body that ends early is `"closed"` only when the answer said how long it is
+(`Content-Length`, chunking). Without that the end of the connection is the end of
+the body, and a cut one looks complete: give `sha256` or `checksumUrl` to have it
+checked.
+
 ## Generic kinds
 
 These pass through unchanged, never wrapped in a `DownloadError`:
@@ -61,8 +66,10 @@ neither retried nor handed to the next mirror.
 | the file | `maxBytes`, 1 GiB by default (`DEFAULT_MAX_BYTES`); checked against `Content-Length` before the body, against `Content-Range`, and as the body arrives | `"limit"` |
 | a checksum file | 1 MiB (`CHECKSUM_MAX_BYTES`) | `"limit"` |
 | a signature file | 16 KiB (`SIGNATURE_MAX_BYTES`) | `"limit"` |
-| a file checked by a whole-file signature | 256 MiB (`SIGNED_MAX_BYTES`) | `"limit"` |
+| a file checked by a whole-file signature | 256 MiB (`SIGNED_MAX_BYTES`), checked like `maxBytes` when that is higher | `"limit"` |
 | response head, chunk framing | the `http` module's | `"limit"` |
 
 A cap reached before the body leaves no part file; one reached mid-body
 keeps the bytes under the cap. Raising `maxBytes` and calling again resumes.
+Under a whole-file signature's cap the part is deleted: it could never be
+checked.

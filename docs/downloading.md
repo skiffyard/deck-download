@@ -78,8 +78,9 @@ bytes still missing.
 `mirrors` lists further URLs of the same file. When a URL fails after its
 retries, or answers a status that is not retried (a 404), or serves a file
 that fails its check, the next one is tried; the error of the last one is
-thrown. The part file carries over: a mirror that has the same validator
-(the same `Last-Modified`, say) continues it, any other starts it over.
+thrown. With a `sha256`, checksum file or signature the part file carries
+over: a mirror that has the same validator (the same `Last-Modified`, say)
+continues it. Without a check a mirror starts it over.
 
 ```jennifer
 import "@skiffyard/download/" as download;

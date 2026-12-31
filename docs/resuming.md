@@ -5,9 +5,9 @@ A download writes two files beside its target `path`:
 | File | Holds |
 |---|---|
 | `<path>.part` | the body received so far (`download.PART_SUFFIX`) |
-| `<path>.part.meta` | the validator of the answer that started it, and the file's size (`download.META_SUFFIX`) |
+| `<path>.part.meta` | the validator of the answer that started it, the file's size and the URL's sha256 (`download.META_SUFFIX`) |
 
-The validator file is the deck's own JSON, `{"ifRange":"\"v1\"","total":307}`,
+The validator file is the deck's own JSON, `{"ifRange":"\"v1\"","total":307,"url":"<64 hex digits>"}`,
 written to a temporary name and renamed, so it is never half-written. It is
 written once an older part is emptied, before the first body byte, and
 deleted once the file is in place.
@@ -19,10 +19,21 @@ strong, else its `Last-Modified`. A weak ETag (`W/"..."`) cannot be used in
 `If-Range` (RFC 9110, 13.1.5). An answer with neither leaves no validator
 file, and its part cannot be resumed: the next call starts it over.
 
+## The URL
+
+Two servers can give different files the same validator, and one that ignores
+`If-Range` would append its bytes to the other's. A part from another URL (a
+mirror, or a new `url` for the same path) is therefore resumed only when
+`sha256`, `checksumUrl` or `signatureUrl` checks the complete file; without one
+it starts over. The URL counts whole: a presigned URL with a new query is
+another one. It is stored as its sha256, so no token reaches the disk. A part
+continued from a second URL, or whose validator file has no `url`, belongs to
+none and needs a check too.
+
 ## The request
 
-When `<path>.part` and a validator file both exist, the next request asks
-for the rest:
+When `<path>.part` and a validator file both exist and the URL allows it, the
+next request asks for the rest:
 
 ```text
 Range: bytes=<size of the part>-
@@ -51,6 +62,13 @@ A server that sent no `Content-Length` on the first answer and resumes with
 a `*` size fails every resume this way, and the part is kept each time: the
 deck does not restart on its own. `download.discard(path)` drops the part,
 and the next call fetches the file from byte 0.
+
+## An answer without a length
+
+An answer with neither `Content-Length` nor chunking ends when the connection
+closes, so a connection lost mid-body cannot be told from the end, and the
+short file is renamed into place. A server that announces no length cannot be
+checked for completeness: give `sha256` or `checksumUrl`.
 
 ## Within one call
 

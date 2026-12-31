@@ -220,10 +220,12 @@ def struct Signature {
     globalSig as bytes
 };
 
-# The validator stored beside a part file, and the size it came with.
+# The validator stored beside a part file, the size it came with and the
+# `urlId` of the URL the part was fetched from, "" when the file names none.
 def struct Meta {
     ifRange as string,
-    total as int
+    total as int,
+    url as string
 };
 
 # Where a part file stands before a request.
@@ -237,7 +239,8 @@ def struct Plan {
     expected as string,
     fileSig as bytes,
     key as Key,
-    signsFile as bool
+    signsFile as bool,
+    prehashed as bool
 };
 
 # A stream after redirects, and the URL it came from.
@@ -304,6 +307,14 @@ func fail(reason as string, url as string, status as int, offset as int, message
 
 func failInput(message as string) {
     fail("input", "", 0, 0, $message);
+}
+
+# overSigned refuses a file too large for its whole-file signature.
+func overSigned() {
+    throw Error{
+        kind: "limit",
+        message: "download: a whole-file signature is checked up to {SIGNED_MAX_BYTES} bytes"
+    };
 }
 
 func overCap(cap as int) {
@@ -699,7 +710,14 @@ export func discard(path as string) as null {
     removeIfThere(partOf($path) + ".tmp");
 }
 
-# readMeta reads a validator file, which must be the deck's own JSON.
+# urlId names a URL in a validator file: its sha256, since the URL itself may
+# hold a token.
+func urlId(url as string) as string {
+    return hexOf(hash.compute("sha256", asciiOf($url)));
+}
+
+# readMeta reads a validator file, which must be the deck's own JSON. One
+# without a `url` is a part of unknown origin.
 func readMeta(target as string) as Meta {
     def file as string init metaOf($target);
     def v as json.Value;
@@ -711,12 +729,26 @@ func readMeta(target as string) as Meta {
         }
         fail("state", "", 0, 0, "{$file} is not a validator file: delete it and its part file");
     }
-    def ok as bool init json.typeOf($v, "") == "map" and len(json.keys($v, "")) == 2;
+    def known as int init 2;
+    def named as bool init json.typeOf($v, "") == "map" and json.has($v, "/url");
+    if ($named) {
+        $known = 3;
+    }
+    def ok as bool init json.typeOf($v, "") == "map" and len(json.keys($v, "")) == $known;
     $ok = $ok and json.typeOf($v, "/ifRange") == "string" and json.typeOf($v, "/total") == "int";
+    $ok = $ok and (not $named or json.typeOf($v, "/url") == "string");
     if (not $ok) {
         fail("state", "", 0, 0, "{$file} is not a validator file: delete it and its part file");
     }
-    return Meta{ifRange: json.asString($v, "/ifRange"), total: json.asInt($v, "/total")};
+    def m as Meta init Meta{
+        ifRange: json.asString($v, "/ifRange"),
+        total: json.asInt($v, "/total"),
+        url: ""
+    };
+    if ($named) {
+        $m.url = json.asString($v, "/url");
+    }
+    return $m;
 }
 
 # writeMeta replaces the validator file atomically.
@@ -726,27 +758,44 @@ func writeMeta(target as string, m as Meta) {
     fs.rename($tmp, metaOf($target));
 }
 
-# storeValidator writes the validator file of a new answer, or drops an older
-# one when the answer has no validator.
-func storeValidator(target as string, validator as string, total as int) {
+# storeValidator writes the validator file of a new answer from `url`, or
+# drops an older one when the answer has no validator.
+func storeValidator(target as string, validator as string, total as int, url as string) {
     if ($validator == "") {
         removeIfThere(metaOf($target));
         return;
     }
-    writeMeta($target, Meta{ifRange: $validator, total: $total});
+    writeMeta($target, Meta{ifRange: $validator, total: $total, url: urlId($url)});
 }
 
-# partState is what a part file can be resumed from: its size when it has a
-# validator, else 0 (the part is then written over).
-func partState(target as string) as PartState {
+# isChecked says whether the finished file is checked against a digest or a
+# signature.
+func isChecked(o as Options) as bool {
+    return $o.sha256 != "" or $o.checksumUrl != "" or $o.signatureUrl != "";
+}
+
+# partState is what a part file can be resumed from at `url`: its size when it
+# has a validator, else 0 (the part is then written over). Equal validators of
+# two servers do not prove equal files, so another URL's part is resumed only
+# when the file is `checked` once complete.
+func partState(target as string, url as string, checked as bool) as PartState {
+    def none as PartState init PartState{offset: 0, meta: Meta{ifRange: "", total: -1, url: ""}};
     if (not fs.isFile(partOf($target)) or not fs.isFile(metaOf($target))) {
-        return PartState{offset: 0, meta: Meta{ifRange: "", total: -1}};
+        return $none;
     }
     def m as Meta init readMeta($target);
-    if ($m.ifRange == "") {
-        return PartState{offset: 0, meta: Meta{ifRange: "", total: -1}};
+    if ($m.ifRange == "" or (not $checked and $m.url != urlId($url))) {
+        return $none;
     }
     return PartState{offset: fs.stat(partOf($target)).size, meta: $m};
+}
+
+# noteMixed drops the URL from the validator file of a part about to take bytes
+# from another one: only a checked download may resume it then.
+func noteMixed(target as string, m as Meta, url as string) {
+    if ($m.url != urlId($url)) {
+        writeMeta($target, Meta{ifRange: $m.ifRange, total: $m.total, url: ""});
+    }
 }
 
 # validatorOf is the If-Range value an answer allows: a strong ETag, else
@@ -827,11 +876,13 @@ func unsatisfiedTotal(headers as map of string to string) as int {
     return toCount($m.groups[0]);
 }
 
+# contentLength is the announced size, -1 if none. A repeated header arrives as
+# a comma list; `http` has checked that its members are equal numbers.
 func contentLength(headers as map of string to string) as int {
     if (not maps.has($headers, "content-length")) {
         return -1;
     }
-    return toCount(strings.trim($headers["content-length"]));
+    return toCount(strings.trim(strings.split($headers["content-length"], ",")[0]));
 }
 
 # cutPart cuts the part file back to its first `size` bytes, the size it had
@@ -882,7 +933,7 @@ func fileOnce(
     o as Options,
     attempt as int,
     mark as channel of bool) as Outcome {
-    def st as PartState init partState($target);
+    def st as PartState init partState($target, $url, isChecked($o));
     if ($st.offset > $o.maxBytes) {
         overCap($o.maxBytes);
     }
@@ -915,6 +966,7 @@ func fileOnce(
         $total = $cr.last + 1;
         $body = $cr.last - $cr.first + 1;
         $mode = "append";
+        noteMixed($target, $st.meta, $url);
     } elseif ($s.status == 416 and $st.offset > 0) {
         def size as int init unsatisfiedTotal($s.headers);
         if ($size == $st.offset and ($st.meta.total < 0 or $st.meta.total == $size)) {
@@ -924,21 +976,18 @@ func fileOnce(
         return fileOnce($url, $target, $o, $attempt, $mark);
     } elseif ($s.status == 200) {
         $total = contentLength($s.headers);
-        if ($total > $o.maxBytes) {
-            overCap($o.maxBytes);
-        }
         $validator = validatorOf($s.headers);
     } else {
         return refused($op, $st.offset);
     }
-    if ($body >= 0 and $offset + $body > $o.maxBytes) {
+    if ($total > $o.maxBytes) {
         overCap($o.maxBytes);
     }
     def f as fs.File init fs.open(partOf($target), $mode);
     defer fs.close($f);
     # Only once the old bytes are gone: they must never meet the new validator.
     if ($mode == "write") {
-        storeValidator($target, $validator, $total);
+        storeValidator($target, $validator, $total, $url);
     }
     def got as int init 0;
     while (true) {
@@ -1252,10 +1301,7 @@ func fileProblem(file as string, sig as bytes, k as Key, url as string) as strin
         return problemWith($s, $k, digestFile("blake2b-512", $file));
     }
     if (fs.stat($file).size > SIGNED_MAX_BYTES) {
-        throw Error{
-            kind: "limit",
-            message: "download: a whole-file signature is checked up to {SIGNED_MAX_BYTES} bytes"
-        };
+        overSigned();
     }
     return problemWith($s, $k, fs.readBytes($file));
 }
@@ -1274,7 +1320,7 @@ func planChecks(url as string, o as Options) as Plan {
     if ($o.checksumUrl == "") {
         if ($o.signatureUrl != "") {
             $plan.fileSig = fetchSmall($o.signatureUrl, SIGNATURE_MAX_BYTES, $o, $url);
-            signatureOf($plan.fileSig, $o.signatureUrl);
+            $plan.prehashed = signatureOf($plan.fileSig, $o.signatureUrl).prehashed;
             $plan.signsFile = true;
         }
         return $plan;
@@ -1384,7 +1430,9 @@ func finish(target as string, url as string, digest as string, out as Outcome) a
 /**
  * Download a URL to a file. The body goes into `<path>.part`; a part left by
  * an earlier call is resumed when its validator file says how (`Range` from
- * its size, `If-Range` with the stored validator). A transient failure is
+ * its size, `If-Range` with the stored validator). A part from another URL is
+ * resumed only when a sha256, checksum file or signature checks the complete
+ * file, else it starts over. A transient failure is
  * retried up to `maxRetries` times, resuming each time; a URL that still
  * fails, or answers 4xx, hands over to the next mirror. The complete part is
  * checked against the sha256 and signature the options ask for, then renamed
@@ -1407,6 +1455,12 @@ export func download(url as string, path as string, opts? as Options) as Result 
         $urls[] = $m;
     }
     def mark as channel of bool init channel.make(1);
+    # The signature's own cap applies while the file arrives, not after it.
+    def bySignature as bool init $plan.signsFile and not $plan.prehashed and
+        $o.maxBytes > SIGNED_MAX_BYTES;
+    if ($bySignature) {
+        $o.maxBytes = SIGNED_MAX_BYTES;
+    }
     for (def i in 0..len($urls)) {
         try {
             def here as Options init $o;
@@ -1418,6 +1472,10 @@ export func download(url as string, path as string, opts? as Options) as Result 
         } catch (e) {
             if (channel.size($mark) > 0) {
                 throw $e;
+            }
+            if ($bySignature and $e.kind == "limit") {
+                discard($path);
+                overSigned();
             }
             def next as bool init $e.kind == "net" or $e.kind == "timeout" or $e.kind == "closed";
             $next = $next or $e.kind == "http";

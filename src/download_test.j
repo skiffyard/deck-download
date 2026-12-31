@@ -292,10 +292,11 @@ func payloadSha() as string {
  * @param target {string} the target path
  * @param n {int} the bytes
  * @param ifRange {string} the stored validator
+ * @param url {string} the URL the part came from
  */
-func leavePart(target as string, n as int, ifRange as string) {
+func leavePart(target as string, n as int, ifRange as string, url as string) {
     fs.writeBytes(partOf($target), BODY[0..$n]);
-    writeMeta($target, Meta{ifRange: $ifRange, total: len(BODY)});
+    writeMeta($target, Meta{ifRange: $ifRange, total: len(BODY), url: urlId($url)});
 }
 
 /**
@@ -428,8 +429,8 @@ func testResumeFromAPartFile() {
     def dir as string init scratch();
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
-    leavePart($target, 100, '"v1"');
     def f as Fake init fake([rest(100, 'ETag: "v1"')]);
+    leavePart($target, 100, '"v1"', $f.base + "/app.bin");
     def r as Result init download($f.base + "/app.bin", $target, quick());
     def seen as list of Seen init stopFake($f);
     testing.assertEqual($seen[0].headers["range"], "bytes=100-");
@@ -444,8 +445,8 @@ func testAChangedValidatorRestarts() {
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
     fs.writeString(partOf($target), "stale bytes of an older file");
-    writeMeta($target, Meta{ifRange: '"old"', total: 999});
     def f as Fake init fake([whole(['ETag: "new"'])]);
+    writeMeta($target, Meta{ifRange: '"old"', total: 999, url: urlId($f.base + "/app.bin")});
     def r as Result init download($f.base + "/app.bin", $target, quick());
     def seen as list of Seen init stopFake($f);
     testing.assertEqual($seen[0].headers["if-range"], '"old"');
@@ -457,8 +458,8 @@ func testAServerIgnoringRangeRestarts() {
     def dir as string init scratch();
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
-    leavePart($target, 50, '"v1"');
     def f as Fake init fake([whole(['ETag: "v1"'])]);
+    leavePart($target, 50, '"v1"', $f.base + "/app.bin");
     def r as Result init download($f.base + "/app.bin", $target, quick());
     def seen as list of Seen init stopFake($f);
     testing.assertEqual($seen[0].headers["range"], "bytes=50-");
@@ -504,9 +505,9 @@ func testANewValidatorNeverMeetsTheOldBytes() {
     def dir as string init scratch();
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
-    leavePart($target, 100, '"old"');
-    fs.mkdir(metaOf($target) + ".tmp");
     def f as Fake init fake([whole(['ETag: "new"'])]);
+    leavePart($target, 100, '"old"', $f.base + "/app.bin");
+    fs.mkdir(metaOf($target) + ".tmp");
     try {
         download($f.base + "/app.bin", $target, quick());
         missed();
@@ -530,17 +531,17 @@ func testAnAnswerWithoutValidatorLeavesNone() {
     }
     stopFake($f);
     testing.assertFalse(fs.exists(metaOf($target)));
-    testing.assertEqual(partState($target).offset, 0);
+    testing.assertEqual(partState($target, $f.base + "/app.bin", true).offset, 0);
 }
 
 func testACompletePartIsFinishedOn416() {
     def dir as string init scratch();
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
-    leavePart($target, len(BODY), '"v1"');
     def f as Fake init fake([
         bare("416 Range Not Satisfiable", ["Content-Range: bytes */{len(BODY)}"])
     ]);
+    leavePart($target, len(BODY), '"v1"', $f.base + "/app.bin");
     def r as Result init download($f.base + "/app.bin", $target, quick());
     stopFake($f);
     testing.assertEqual(fs.readBytes($target), BODY);
@@ -551,11 +552,11 @@ func testAnUnsatisfiable416StartsOver() {
     def dir as string init scratch();
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
-    leavePart($target, 100, '"v1"');
     def f as Fake init fake([
         bare("416 Range Not Satisfiable", ["Content-Range: bytes */40"]),
         whole(['ETag: "v2"'])
     ]);
+    leavePart($target, 100, '"v1"', $f.base + "/app.bin");
     download($f.base + "/app.bin", $target, quick());
     def seen as list of Seen init stopFake($f);
     testing.assertFalse(maps.has($seen[1].headers, "range"));
@@ -604,7 +605,7 @@ func testResumeAgainstHttpdServeFile() {
     } catch (e) {
         testing.assertEqual($e.kind, "stop");
     }
-    def held as int init partState($target).offset;
+    def held as int init partState($target, $url, false).offset;
     testing.assertTrue($held > 0 and $held < len($data));
     $o = quick();
     $o.sha256 = encoding.toText("hex", hash.compute("sha256", $data));
@@ -909,8 +910,8 @@ func testAWrongContentRangeFails() {
     def dir as string init scratch();
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
-    leavePart($target, 100, '"v1"');
     def f as Fake init fake([rest(0, 'ETag: "v1"')]);
+    leavePart($target, 100, '"v1"', $f.base + "/app.bin");
     def o as Options init quick();
     $o.maxRetries = 2;
     try {
@@ -941,12 +942,12 @@ func testAShort206BodyFails() {
     def dir as string init scratch();
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
-    leavePart($target, 100, '"v1"');
     def short as Reply init reply(
         "206 Partial Content",
         ["Content-Range: bytes 100-{len(BODY) - 1}/{len(BODY)}", "Transfer-Encoding: chunked"],
         encoding.encode("utf-8", "5\r\nabcde\r\n0\r\n\r\n"));
     def f as Fake init fake([$short]);
+    leavePart($target, 100, '"v1"', $f.base + "/app.bin");
     try {
         download($f.base + "/app.bin", $target, quick());
         missed();
@@ -964,13 +965,13 @@ func testALong206BodyFails() {
     def dir as string init scratch();
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
-    leavePart($target, 100, '"v1"');
     def more as bytes init binary.concat(BODY[100..], encoding.encode("utf-8", "extra"));
     def long as Reply init reply(
         "206 Partial Content",
         ["Content-Range: bytes 100-{len(BODY) - 1}/{len(BODY)}", "Content-Length: {len($more)}"],
         $more);
     def f as Fake init fake([$long]);
+    leavePart($target, 100, '"v1"', $f.base + "/app.bin");
     try {
         download($f.base + "/app.bin", $target, quick());
         missed();
@@ -986,7 +987,6 @@ func testAStarRangeMustEndAtTheStoredSize() {
     def dir as string init scratch();
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
-    leavePart($target, 100, '"v1"');
     def short as Reply init reply(
         "206 Partial Content",
         ["Content-Range: bytes 100-199/*", "Content-Length: 100", 'ETag: "v1"'],
@@ -997,6 +997,7 @@ func testAStarRangeMustEndAtTheStoredSize() {
         ["Content-Range: bytes 100-{$last}/*", "Content-Length: {len(BODY) - 100}", 'ETag: "v1"'],
         BODY[100..]);
     def f as Fake init fake([$short, $full]);
+    leavePart($target, 100, '"v1"', $f.base + "/app.bin");
     try {
         download($f.base + "/app.bin", $target, quick());
         missed();
@@ -1015,13 +1016,13 @@ func testAStarRangeWithoutAStoredSizeFails() {
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
     fs.writeBytes(partOf($target), BODY[0..100]);
-    writeMeta($target, Meta{ifRange: '"v1"', total: -1});
     def f as Fake init fake([
         reply(
             "206 Partial Content",
             ["Content-Range: bytes 100-{len(BODY) - 1}/*", "Content-Length: {len(BODY) - 100}"],
             BODY[100..])
     ]);
+    writeMeta($target, Meta{ifRange: '"v1"', total: -1, url: urlId($f.base + "/app.bin")});
     try {
         download($f.base + "/app.bin", $target, quick());
         missed();
@@ -1037,8 +1038,8 @@ func testASizeChangeUnderTheSameValidatorFails() {
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
     fs.writeBytes(partOf($target), BODY[0..100]);
-    writeMeta($target, Meta{ifRange: '"v1"', total: 5000});
     def f as Fake init fake([rest(100, 'ETag: "v1"')]);
+    writeMeta($target, Meta{ifRange: '"v1"', total: 5000, url: urlId($f.base + "/app.bin")});
     try {
         download($f.base + "/app.bin", $target, quick());
         missed();
@@ -1060,7 +1061,88 @@ func testContentRangeParsing() {
     testing.assertEqual(unsatisfiedTotal({"content-range": "bytes 0-1/20"}), -1);
     testing.assertEqual(unsatisfiedTotal({}), -1);
     testing.assertEqual(contentLength({"content-length": "12"}), 12);
+    testing.assertEqual(contentLength({"content-length": "12, 12"}), 12);
     testing.assertEqual(contentLength({}), -1);
+}
+
+func testARepeatedContentLengthIsAccepted() {
+    def dir as string init scratch();
+    defer fs.removeAll($dir);
+    def length as string init "Content-Length: {len(BODY)}";
+    def f as Fake init fake([reply("200 OK", [$length, $length], BODY)]);
+    def r as Result init download($f.base + "/app.bin", $dir + "/app.bin", quick());
+    stopFake($f);
+    testing.assertEqual($r.sha256, payloadSha());
+}
+
+func testABadContentLengthMovesToTheNextMirror() {
+    def dir as string init scratch();
+    defer fs.removeAll($dir);
+    def f as Fake init fake([
+        reply("200 OK", ["Content-Length: 5", "Content-Length: 6"], BODY),
+        whole([])
+    ]);
+    def o as Options init quick();
+    $o.mirrors = [$f.base + "/m1/app.bin"];
+    def r as Result init download($f.base + "/app.bin", $dir + "/app.bin", $o);
+    stopFake($f);
+    testing.assertEqual($r.url, $f.base + "/m1/app.bin");
+}
+
+func testAnotherUrlsPartStartsOver() {
+    def dir as string init scratch();
+    defer fs.removeAll($dir);
+    def target as string init $dir + "/app.bin";
+    for (def origin in ["http://h/app.bin", ""]) {
+        def f as Fake init fake([whole(['ETag: "v1"'])]);
+        leavePart($target, 100, '"v1"', $origin);
+        if ($origin == "") {
+            fs.writeString(metaOf($target), '{"ifRange":"\"v1\"","total":' + "{len(BODY)}" + '}');
+        }
+        def r as Result init download($f.base + "/app.bin", $target, quick());
+        testing.assertFalse(maps.has(stopFake($f)[0].headers, "range"));
+        testing.assertFalse($r.resumed);
+        testing.assertEqual($r.sha256, payloadSha());
+    }
+}
+
+func testACheckedDownloadResumesAnotherUrlsPart() {
+    def dir as string init scratch();
+    defer fs.removeAll($dir);
+    def target as string init $dir + "/app.bin";
+    def f as Fake init fake([cutAt(rest(100, 'ETag: "v1"'), 20)]);
+    def url as string init $f.base + "/app.bin";
+    leavePart($target, 100, '"v1"', "http://h/app.bin");
+    def o as Options init quick();
+    $o.sha256 = payloadSha();
+    try {
+        download($url, $target, $o);
+        missed();
+    } catch (e) {
+        testing.assertEqual($e.kind, "closed");
+    }
+    testing.assertEqual(stopFake($f)[0].headers["range"], "bytes=100-");
+    # Bytes of two URLs: neither may continue them unchecked.
+    testing.assertEqual(partState($target, $url, true).offset, 120);
+    testing.assertEqual(partState($target, $url, false).offset, 0);
+    testing.assertEqual(partState($target, "http://h/app.bin", false).offset, 0);
+}
+
+func testTheValidatorFileHoldsNoUrl() {
+    def dir as string init scratch();
+    defer fs.removeAll($dir);
+    def target as string init $dir + "/app.bin";
+    def f as Fake init fake([cutAt(whole(['ETag: "v1"']), 10)]);
+    try {
+        download($f.base + "/app.bin?token=s3cret", $target, quick());
+        missed();
+    } catch (e) {
+        testing.assertEqual($e.kind, "closed");
+    }
+    stopFake($f);
+    def meta as string init fs.readString(metaOf($target));
+    testing.assertFalse(strings.contains($meta, "s3cret"));
+    testing.assertFalse(strings.contains($meta, "app.bin"));
 }
 
 func testMalformedContentRangesFail() {
@@ -1096,7 +1178,13 @@ func testAMalformedValidatorFileFails() {
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
     fs.writeString(partOf($target), "x");
-    for (def text in ['{', '{"ifRange":1,"total":2}', '{"ifRange":"a","total":2,"x":1}', "[]"]) {
+    for (def text in [
+        '{',
+        '{"ifRange":1,"total":2}',
+        '{"ifRange":"a","total":2,"x":1}',
+        '{"ifRange":"a","total":2,"url":3}',
+        "[]"
+    ]) {
         fs.writeString(metaOf($target), $text);
         try {
             download("http://127.0.0.1:9/app.bin", $target, quick());
@@ -1108,6 +1196,36 @@ func testAMalformedValidatorFileFails() {
 }
 
 # --- caps ------------------------------------------------------------------
+
+func testAFileTooLargeForItsSignatureFailsEarly() {
+    def dir as string init scratch();
+    defer fs.removeAll($dir);
+    def target as string init $dir + "/app.bin";
+    def huge as Reply init reply("200 OK", ["Content-Length: {SIGNED_MAX_BYTES + 1}"], BODY);
+    # A plain signature caps the file; a prehashed one does not.
+    for (def sig in [SIG_MINISIGN, SIG_HASHED]) {
+        def f as Fake init fake([textReply($sig), $huge]);
+        leavePart($target, 100, '"v1"', $f.base + "/app.bin");
+        def o as Options init quick();
+        $o.signatureUrl = $f.base + "/app.bin.minisig";
+        $o.publicKey = KEY_FILE;
+        def kind as string init "";
+        try {
+            download($f.base + "/app.bin", $target, $o);
+            missed();
+        } catch (e) {
+            $kind = $e.kind;
+        }
+        stopFake($f);
+        if ($sig == SIG_HASHED) {
+            testing.assertEqual($kind, "closed");
+        } else {
+            testing.assertEqual($kind, "limit");
+            testing.assertFalse(fs.exists(partOf($target)));
+            testing.assertFalse(fs.exists(metaOf($target)));
+        }
+    }
+}
 
 func testADeclaredSizeOverTheCapFails() {
     def dir as string init scratch();
@@ -1147,8 +1265,8 @@ func testAResumedRangeOverTheCapFails() {
     def dir as string init scratch();
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
-    leavePart($target, 100, '"v1"');
     def f as Fake init fake([rest(100, 'ETag: "v1"')]);
+    leavePart($target, 100, '"v1"', $f.base + "/app.bin");
     def o as Options init quick();
     $o.maxBytes = 200;
     try {
@@ -1575,7 +1693,7 @@ func testAThrowFromProgressStopsAndKeepsThePart() {
         testing.assertEqual($e.kind, "stop");
     }
     stopFake($f);
-    testing.assertTrue(partState($target).offset > 0);
+    testing.assertTrue(partState($target, $f.base + "/app.bin", false).offset > 0);
 }
 
 func testAGenericThrowFromProgressPassesOnUnchanged() {
@@ -1603,7 +1721,7 @@ func testDiscardRemovesThePart() {
     def dir as string init scratch();
     defer fs.removeAll($dir);
     def target as string init $dir + "/app.bin";
-    leavePart($target, 10, '"v1"');
+    leavePart($target, 10, '"v1"', "http://h/app.bin");
     fs.writeString($target, "kept");
     discard($target);
     discard($target);
